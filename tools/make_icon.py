@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Programmsymbol des Metronoms: hellgraue Kachel, braunes Holz-Metronom
+"""Programmsymbol des Metronoms: braunes Holz-Metronom auf durchsichtigem Grund
 (Pyramide) mit schwarzem Fenster, weisser Skala und silbernem Pendel.
 Gezeichnet Punkt fuer Punkt in den 16 GEOS-Farben.
 
@@ -46,9 +46,7 @@ def line(img, x0, y0, x1, y1, c):
 def icon(W, H, tile, k, tool=False):
     """k = Groessenfaktor (Hoehe des Metronoms in Punkten)"""
     img = [[T] * W for _ in range(H)]
-    if not tool:
-        tx, ty = (W - tile) // 2, (H - tile) // 2
-        rrect(img, tx, ty, tile, tile, max(2, tile // 5), LGRAY)
+    # keine Kachel: Hintergrund durchsichtig
     cx = W // 2
     top = (H - k) // 2
     bot = top + k - 1
@@ -136,7 +134,7 @@ def to_image(img, bg):
     return im
 
 
-parts = ['/* Erzeugt von tools/make_icon.py - Metronom-Symbol (Holz-Pyramide) */\n\n']
+parts = ['/* Erzeugt von tools/make_icon.py - Metronom-Symbol (Holz-Pyramide, durchsichtig) */\n\n']
 imgs = []
 for name, size, style, W, H, tile, k in SIZES:
     img = icon(W, H, tile, k, tool=(style == 'tool'))

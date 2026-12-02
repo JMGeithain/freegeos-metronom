@@ -72,7 +72,7 @@ da (GEOS.INI, Abschnitt `[Metronom]`).
 - Quelltext nur einmal, im GEOS-Zeichensatz in ASCII-Schreibweise
   (`\x8a` in C-Strings, ae/oe/ue in Kommentaren). Alle sichtbaren Texte
   liegen in `StringsUI` und lassen sich im ResEdit übersetzen.
-- Programmsymbol (Holz-Metronom auf hellgrauer Kachel) von
+- Programmsymbol (Holz-Metronom auf durchsichtigem Grund) von
   `tools/make_icon.py`; das große Symbol liegt als
   `icon/metronom-64x40.pcx` für den Icon-Editor bereit.
 
