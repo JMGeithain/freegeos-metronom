@@ -1,0 +1,47 @@
+METRONOM 1.0 FöR FREEGEOS
+=========================
+
+Metronom mit Klack-GerÑuschen und Glocke auf der Eins. Zwei Ansichten:
+Analog (Holz-Metronom mit schwingendem Pendel) und Digital (LCD-Anzeige
+mit Schlagfeld, Vorbild Metronom-Apps fÅrs iPhone).
+
+INSTALLATION
+  metronom.geo (oder metronomec.geo, die FehlerprÅf-Version) in den Ordner
+  WORLD der FreeGEOS-Installation kopieren, FreeGEOS starten und im
+  GeoManager "Metronom" îffnen.
+
+BEDIENLEISTE
+  Tempo          30 bis 250 SchlÑge je Minute
+  Takt           1/4 bis 7/4, 3/8, 5/8, 6/8, 7/8, 9/8, 12/8
+  Unterteilung   Viertel, Achtel, Triolen, Sechzehntel
+  Tippen         Tempo vorklopfen
+  Start/Stopp
+
+MENöS
+  Ansicht   Analog / Digital, 16 Farben / Echtfarben
+  Klang     Mechanisch (Klack und Glocke), Holzblock, Elektronisch;
+            Glocke auf der Eins; Soundkarte (echte KlÑnge) oder
+            Synthesizer / PC-Lautsprecher
+
+MAUS
+  Analog    Klick in die Skala stellt das Tempo, Klick auf die Lampe
+            startet/stoppt
+  Digital   Klick ins Schlagfeld stellt die Betonung je Schlag
+            (Glocke, betont, normal, stumm)
+
+TASTATUR
+  Leertaste, Enter   Start/Stopp
+  + - Pfeile         Tempo +/- 1
+  Bild auf/ab        Tempo +/- 10
+  T                  Tippen
+  F1                 Hilfe zur Ansicht
+
+HILFE
+  Die Hilfedatei hei·t "Metronom Hilfe" (USERDATA\HELP), Kontexte TOC,
+  Analog, Digital. Vorschlag: HILFE\HILFE-VORSCHLAG.TXT
+
+KENNUNG
+  Token METR, Hersteller-ID 16506
+  Einstellungen in GEOS.INI, Abschnitt [Metronom]
+
+2026 (c) Johannes Mîller, Syhra - Apache-Lizenz 2.0

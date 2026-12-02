@@ -1,0 +1,82 @@
+Vorschlag für die Hilfedatei „Metronom Hilfe“ (USERDATA\HELP)
+==============================================================
+
+Die Hilfe wird in GeoWrite geschrieben und mit dem Hilfe-Editor zur echten
+FreeGEOS-Hilfe umgewandelt. Das Metronom ruft diese Kontexte auf:
+
+  TOC       „?“ in der Titelleiste
+  Analog    F1 in der Ansicht Analog
+  Digital   F1 in der Ansicht Digital
+
+
+--- Kontext: TOC ----------------------------------------------------------
+
+METRONOM
+
+Das Metronom gibt den Takt mit Klack-Geräuschen vor; auf der Eins schlägt
+eine kleine Glocke an. Es gibt zwei Ansichten (Menü Ansicht):
+
+  • Analog – ein Holz-Metronom mit schwingendem Pendel, wie das Mälzel-
+    Metronom auf dem Klavier.
+  • Digital – eine LCD-Anzeige mit Tempo, Taktart und Unterteilung, darunter
+    das Schlagfeld, in dem jeder Schlag einzeln betont werden kann.
+
+Bedienleiste unter dem Bild:
+  Tempo          Schläge je Minute, 30 bis 250 (Pfeile oder eintippen)
+  Takt           1/4 bis 7/4, 3/8 bis 12/8
+  Unterteilung   Viertel, Achtel, Triolen oder Sechzehntel – die
+                 Zwischenschläge klingen leiser
+  Tippen         mehrmals im gewünschten Tempo anklicken (oder Taste T)
+  Start/Stopp    startet und hält das Metronom an (oder Leertaste)
+
+Menü Klang:
+  Mechanisch (Klack und Glocke), Holzblock oder Elektronisch (Piep)
+  Glocke auf der Eins – aus: die Eins wird nur lauter geklackt
+  Soundkarte (echte Klänge) – digitale Klänge über die Soundkarte
+  Synthesizer / PC-Lautsprecher – wenn keine Soundkarte da ist
+
+Alle Einstellungen bleiben beim nächsten Start erhalten.
+
+
+--- Kontext: Analog -------------------------------------------------------
+
+ANALOG
+
+Oben steht die Tempobezeichnung (Grave, Largo … Prestissimo), auf dem Schild
+die Zahl der Schläge je Minute. Das Laufgewicht am Pendel steht – wie beim
+echten Metronom – auf der Skala beim eingestellten Tempo: oben langsam,
+unten schnell.
+
+  • Klick in die Skala: Laufgewicht dorthin schieben (40 bis 208).
+  • Klick auf die runde Lampe im Sockel: Start/Stopp.
+  • Die Lampe blinkt bei jedem Schlag, rot bei der Glocke.
+  • Links im Sockel die Taktart, in der Mitte der Schlag im Takt.
+
+
+--- Kontext: Digital ------------------------------------------------------
+
+DIGITAL
+
+Die LCD-Anzeige zeigt Tempo und Tempobezeichnung, die Taktart und die
+Unterteilung (Notenzeichen).
+
+Das Schlagfeld hat eine Spalte je Schlag und drei Stufen:
+  drei Felder   Glocke
+  zwei Felder   betont (lauter Klack)
+  ein Feld      normal (leiser Klack)
+  kein Feld     stumm
+Klick auf ein Feld stellt die Stufe ein; noch ein Klick auf dasselbe Feld
+nimmt eine Stufe weg. Der aktuelle Schlag leuchtet hell.
+
+Der Balken darunter zeigt, wie weit der Takt fortgeschritten ist. Unten
+stehen die Laufzeit und die Zahl der gespielten Takte.
+
+
+--- Tastatur --------------------------------------------------------------
+
+  Leertaste, Enter      Start/Stopp
+  + / Pfeil hoch        Tempo + 1
+  - / Pfeil runter      Tempo − 1
+  Bild auf / Bild ab    Tempo ± 10
+  T                     Tippen
+  F1                    Hilfe zur Ansicht

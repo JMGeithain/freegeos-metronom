@@ -1,0 +1,112 @@
+# Metronom für FreeGEOS
+
+Metronom für FreeGEOS (PC/GEOS 2.x und neuer) mit echten Klack-Geräuschen
+und einer Glocke auf der Eins – umschaltbar zwischen einem **analogen
+Holz-Metronom** (Mälzel-Pyramide mit schwingendem Pendel) und einer
+**digitalen Ansicht** nach dem Vorbild der Metronom-Apps fürs iPhone, aber
+im PC/GEOS-Stil (graues Fenster, Bedienleiste mit GEOS-Knöpfen, LCD-Felder
+statt komplett schwarzem Hintergrund).
+
+![Analog](bilder/analog.png) ![Digital](bilder/digital.png)
+
+*(Bildschirmfotos aus FreeGEOS, VGA 16 Farben)*
+
+## Installation
+
+`fertig/metronom.geo` (oder die Fehlerprüf-Version `metronomec.geo`) in den
+Ordner `WORLD` der FreeGEOS-Installation kopieren und im GeoManager
+**Metronom** öffnen.
+
+## Bedienung
+
+**Bedienleiste** unter dem Bild: *Tempo* (30–250), *Takt* (1/4 … 7/4,
+3/8 … 12/8), *Unterteilung* (Viertel, Achtel, Triolen, Sechzehntel),
+*Tippen* (Tempo vorklopfen) und *Start/Stopp*.
+
+**Analog:** Oben die Tempobezeichnung (Grave … Prestissimo), auf dem Schild
+das Tempo. Das Laufgewicht steht wie beim echten Metronom auf der Skala
+(oben langsam, unten schnell); ein Klick in die Skala verschiebt es. Im
+Sockel: Taktart, aktueller Schlag und die Taktlampe (rot bei der Glocke) –
+ein Klick auf die Lampe startet/stoppt.
+
+**Digital:** LCD-Anzeige mit Tempo in Sieben-Segment-Ziffern, Taktart und
+Unterteilung als Notenzeichen. Darunter das Schlagfeld: eine Spalte je
+Schlag, drei Stufen (Glocke / betont / normal, leer = stumm) – ein Klick
+stellt die Stufe ein. Fortschrittsbalken im Takt, Laufzeit und Taktzähler.
+
+**Menü Klang:** *Mechanisch (Klack und Glocke)*, *Holzblock*,
+*Elektronisch (Piep)*; *Glocke auf der Eins*; Ausgabe über die
+*Soundkarte (echte Klänge)* oder *Synthesizer / PC-Lautsprecher*. Ohne
+Soundkarte mit Sample-Wiedergabe ist der erste Punkt ausgegraut.
+
+**Tastatur:** Leertaste/Enter Start/Stopp, `+` `-` und Pfeile ±1,
+Bild auf/ab ±10, `T` Tippen, F1 Hilfe zur Ansicht.
+
+Alle Einstellungen (auch die Betonungen) stehen beim nächsten Start wieder
+da (GEOS.INI, Abschnitt `[Metronom]`).
+
+## Technik
+
+- **Genaues Tempo:** gezählt wird mit `TimerGetCount()` (60 Ticks/s) und
+  einem Rest-Akkumulator (3600 Einheiten = eine Unterteilung). Bei 120 BPM
+  kommen in 60 s genau 121 Klicks, bei 97 BPM mit Triolen 292 – ohne
+  Weglaufen, auch wenn ein Bild einmal länger braucht.
+- **Zwei Threads:** Das Metronomfeld (`Content`) läuft im UI-Thread und
+  zeichnet das Pendel; die Klänge spielt der Prozess-Thread
+  (`MSG_MP_PLAY`). Wenn die Soundkarte kurz blockiert, schwingt das Pendel
+  trotzdem weiter.
+- **Klänge:** 12 Klänge als 8-Bit-PCM (11025 Hz, zusammen 11 KB) in den
+  Ressourcen `SoundMech`, `SoundHolz` und `SoundElek`, erzeugt von `tools/gen_data.py` (Klack = Rauschstoß
+  mit zwei Resonanzen, Glocke = unharmonische Teiltöne). Zum Anhören liegen
+  sie als WAV in `tools/klaenge`. Ein Klang wird auf 80 % des Abstands bis
+  zum nächsten Klick gekürzt, weil die Soundkarte nacheinander spielt.
+  Ohne Soundkarte: Synthesizer-Noten (`IP_WOODBLOCK`, `IP_TINKLE_BELL`,
+  `IP_LEAD_SQUARE`), auf dem PC-Lautsprecher kurze Töne.
+- **Pendel:** A · cos(π · Lage im Schlag), Ausschlag 16°, Sinustabelle in
+  halben Grad (`mdata.goh`). Gezeichnet wird mit GEOS-Funktionen
+  (`GrFillPolygon`, `GrDrawLine` mit Linienbreite, `GrFillEllipse`).
+- Bei 16 Farben (z. B. VGA) wird gleich „16 Farben“ gewählt.
+- „Info über Metronom“ im Menü Datei mit Möllerjaner-Logo, wie beim
+  Rechner. Die Hilfe ist eine eigene FreeGEOS-Hilfe „Metronom Hilfe“,
+  Vorschlag in `hilfe/HILFE-VORSCHLAG.TXT`.
+- Quelltext nur einmal, im GEOS-Zeichensatz in ASCII-Schreibweise
+  (`\x8a` in C-Strings, ae/oe/ue in Kommentaren). Alle sichtbaren Texte
+  liegen in `StringsUI` und lassen sich im ResEdit übersetzen.
+- Programmsymbol (Holz-Metronom auf hellgrauer Kachel) von
+  `tools/make_icon.py`; das große Symbol liegt als
+  `icon/metronom-64x40.pcx` für den Icon-Editor bereit.
+
+## Getestet
+
+Im echten FreeGEOS (CI-latest, Dez. 2026) in DOSBox mit Sound Blaster 16
+und VGA 640 × 480: beide Ansichten, Pendel ohne Flackern (es wird nur der
+Rahmen um das Pendel neu gezeichnet), Klicks im Abstand von 0,6 s und
+Glocke alle 2,4 s bei 100 BPM im 4/4-Takt (Tonaufnahme ausgewertet).
+
+## Bauen
+
+GitHub baut bei jedem Hochladen automatisch (Actions → *Bauen*, die
+`.geo`-Dateien liegen dort als Download). Von Hand mit dem FreeGEOS-SDK aus
+[bluewaysw/pcgeos](https://github.com/bluewaysw/pcgeos):
+
+```
+copy Metronom %LOCAL_ROOT%\Appl\Metronom
+cd %LOCAL_ROOT%\Appl\Metronom
+mkmf
+pmake depend
+pmake                (metronomec.geo)
+pmake metronom.geo   (normale Version)
+```
+
+## Prüfstand
+
+`test/` übersetzt den C-Teil mit gcc gegen nachgebildete GEOS-Funktionen,
+prüft Tempo, Unterteilungen, Betonungen, Tippen, Tasten und Mausklicks und
+malt beide Ansichten als PNG (`test/out`):
+
+```
+cd test
+python3 mkharness.py && gcc -o harness main.c && ./harness && python3 render.py
+```
+
+2026 © Johannes Möller, Syhra – Apache-Lizenz 2.0
