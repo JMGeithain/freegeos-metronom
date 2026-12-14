@@ -23,6 +23,26 @@
  *
  ***********************************************************************/
 
+/* So liest sich diese Datei:
+ *   1. Konstanten und Klassen mit ihren Nachrichten (MSG_...).
+ *   2. Ressourcen: Programmobjekt, Symbole, Texte, Klaenge und die
+ *      komplette Oberflaeche als @object-Beschreibungen. GEOS baut
+ *      daraus Fenster, Menues und Bedienleiste; Knoepfe und Listen
+ *      schicken beim Bedienen die dort eingetragenen Nachrichten.
+ *   3. Der gemeinsame Zustand (statische Variablen, es gibt nur ein
+ *      Metronom) und die Klangfunktionen.
+ *   4. Der Prozess (MProcessClass): Start/Ende, Einstellungen aus
+ *      der GEOS.INI und das Abspielen der Klaenge. Er laeuft in
+ *      einem eigenen Thread, damit eine kurz blockierende
+ *      Soundkarte das Pendel nicht anhaelt.
+ *   5. Das Zeichnen beider Ansichten und der Ablauf im UI-Thread
+ *      (MMetroClass): Timer, Klicks, Tastatur und Maus.
+ * Der eigentliche Ablauf beginnt bei MSG_GEN_PROCESS_OPEN_APPLICATION
+ * (Start) und MSG_METRO_ANIM (jeder Timer-Tick waehrend des Laufs).
+ * @call schickt eine Nachricht synchron (wartet auf die Antwort),
+ * @send asynchron ueber die Warteschlange des Empfaengers.
+ * Eingebunden werden ausserdem mdata.goh (Sinustabelle), msound.goh
+ * (PCM-Klaenge), micon.goh und mlogo.goh (Symbole). */
 @include <stdapp.goh>
 @include <Objects/helpCC.goh>
 #include <timer.h>
@@ -35,12 +55,20 @@
  *              Konstanten
  ***********************************************************************/
 
+/* Zeichenflaeche des Metronomfelds in Punkten; alle Koordinaten
+ * unten beziehen sich auf diese 440 x 320, Ursprung links oben.
+ * HELP_FILE ist der Name der Hilfedatei, INI_CAT der Abschnitt
+ * in der GEOS.INI, in dem die Einstellungen stehen. */
 #define CANVAS_W    440
 #define CANVAS_H    320
 #define CX          220         /* Mitte des Metronoms */
 #define HELP_FILE   "Metronom Hilfe"
 #define INI_CAT     "Metronom"
 
+/* Auswahlwerte der Menues. Sie stehen zugleich als Kennungen
+ * (GII_identifier) in den Listenobjekten weiter unten und werden
+ * so in der GEOS.INI gespeichert; die Zahlen also nicht aendern,
+ * ohne alte Einstellungen zu beruecksichtigen. */
 #define VIEW_ANALOG  0
 #define VIEW_DIGITAL 1
 #define COL_16       0
@@ -51,11 +79,19 @@
 #define STYLE_HOLZ   1
 #define STYLE_ELEK   2
 
+/* Tempobereich in Schlaegen je Minute. MAX_BEATS ist die groesste
+ * Schlagzahl je Takt (12/8) und damit die Laenge des
+ * Betonungsfelds. SAMPLE_RATE ist die Abtastrate der PCM-Klaenge
+ * in msound.goh (11025 Hz). */
 #define TEMPO_MIN   30
 #define TEMPO_MAX   250
 #define MAX_BEATS   12
 #define SAMPLE_RATE 11025
 
+/* Betonung je Schlag. Die Reihenfolge ist wichtig: Vergleiche
+ * wie accent[i] >= LV_LOUD und die Auswahl der Klangtabelle
+ * (Index 1..3) bauen darauf auf. LV_SUB ist kein Schlag, sondern
+ * der leise Klick einer Unterteilung zwischen zwei Schlaegen. */
 /* Betonungsstufen */
 #define LV_MUTE     0
 #define LV_SOFT     1
@@ -63,6 +99,12 @@
 #define LV_BELL     3
 #define LV_SUB      4           /* Unterteilungs-Klick */
 
+/* Geometrie der analogen Ansicht. Winkel werden in halben Grad
+ * gezaehlt (hd), passend zur Sinustabelle. Die Skala zeigt nur
+ * 40 bis 208 Schlaege/min (wie ein echtes Maelzel-Metronom),
+ * obwohl das Tempo 30 bis 250 betragen darf; ausserhalb steht
+ * das Laufgewicht dann am jeweiligen Skalenende. LAMP_TICKS ist
+ * die Leuchtdauer der Taktlampe in Timer-Ticks (9/60 s). */
 /* Analog: Pendel und Skala */
 #define AMP_HD      32          /* Ausschlag in halben Grad (16 Grad) */
 #define PIV_Y       258         /* Drehpunkt */
@@ -74,6 +116,10 @@
 #define LAMP_R      11
 #define LAMP_TICKS  9
 
+/* Geometrie der digitalen Ansicht: Schlagfeld (eine Spalte je
+ * Schlag, drei Reihen fuer die Betonungsstufen) und der
+ * Fortschrittsbalken darunter. Die Spaltenbreite ergibt sich
+ * erst aus der Schlagzahl, siehe CellRect(). */
 /* Digital: Schlagfeld */
 #define GRID_X      16
 #define GRID_W      408
@@ -83,6 +129,10 @@
 #define BAR_Y       258
 #define BAR_H       20
 
+/* Logische Farben CL_...: Index in die Farbtabelle colTab weiter
+ * unten. Die Reihenfolge hier und dort muss uebereinstimmen.
+ * Gezeichnet wird immer mit diesen Namen, nie direkt mit RGB,
+ * damit dieselbe Zeichnung in 16 Farben und in Echtfarben geht. */
 /* logische Farben: Index fuer 16 Farben, dazu RGB */
 #define CL_BG       0
 #define CL_TITLE    1
@@ -112,12 +162,30 @@
 #define CL_TIME     25
 #define CL_FRAME    26
 
+/* Sinustabelle sinTab (erzeugt, siehe mdata.goh): sin in halben
+ * Grad, Ergebnis mal 1024, damit ohne Fliesskomma gerechnet
+ * werden kann. */
 @include "mdata.goh"
 
 /***********************************************************************
  *              Klassen
  ***********************************************************************/
 
+/* Drei eigene Klassen:
+ * - MProcessClass: der Prozess-Thread. Er besitzt die
+ *   Klang-Hardware und bekommt die Klang-Menues direkt
+ *   (destination = process). MSG_MP_PLAY bestellt einen Klick;
+ *   level ist die Betonungsstufe, rate = Tempo mal Unterteilung
+ *   (Klicks je Minute) fuer die Laengenbegrenzung des Klangs.
+ *   Die SET-Nachrichten sind die Apply-Nachrichten der
+ *   Menue-Listen; ihr Parameter selection bzw. selectedBooleans
+ *   kommt von der Oberflaeche.
+ * - MContentClass: Inhalt der GenView, faengt nur die Tastatur ab.
+ * - MMetroClass: das Metronomfeld selbst (UI-Thread): Zeichnen,
+ *   Timer-Ablauf, Maus und die Apply-Nachrichten der Bedienleiste
+ *   und des Ansicht-Menues.
+ * @message meldet eine Nachricht beim GOC-Compiler an; die
+ * zugehoerige Methode steht weiter unten als @method. */
 @class MProcessClass, GenProcessClass;
     @message void MSG_MP_PLAY(word level, word rate);
     @message void MSG_MP_SOUND_ON();
@@ -127,9 +195,13 @@
     @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_MP_SET_BELL;
 @endc;
 
+/* Inhalt der Ansicht; eigene Klasse nur fuer die
+ * Tastatur-Weiterleitung (MSG_META_KBD_CHAR unten). */
 @class MContentClass, VisContentClass;
 @endc;
 
+/* Das Metronomfeld. MSG_METRO_ANIM ist die Timer-Nachricht,
+ * MSG_METRO_KEY die vom Inhalt weitergeleitete Taste. */
 @class MMetroClass, VisClass;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_METRO_SET_VIEW;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_METRO_SET_COLORS;
@@ -142,6 +214,10 @@
     @message void MSG_METRO_KEY(word character, word flags, word state);
 @endc;
 
+/* Klassenbeschreibungen fuer den Compiler. neverSaved: Das
+ * Prozessobjekt kommt nicht in die Zustandsdatei, es wird bei
+ * jedem Start neu erzeugt (die Einstellungen stehen in der
+ * GEOS.INI, nicht im Objektzustand). */
 @classdecl MProcessClass, neverSaved;
 @classdecl MContentClass;
 @classdecl MMetroClass;
@@ -150,6 +226,11 @@
  *              Programmsymbol, Texte, Klaenge
  ***********************************************************************/
 
+/* Programmressource: das Anwendungsobjekt mit seinen Symbolen
+ * (Text und vier Bildgroessen fuer GeoManager und Fenster),
+ * dem Hauptfenster als Kind und dem Namen der Hilfedatei.
+ * gcnList meldet das Hauptfenster bei der Fensterliste an,
+ * damit GEOS es beim Umschalten zwischen Programmen kennt. */
 @start AppResource;
 
 @object GenApplicationClass MApp = {
@@ -161,15 +242,26 @@
     ATTR_GEN_HELP_FILE = HELP_FILE;
 }
 
+/* Programmname als Text-Symbol. */
 @visMoniker MTextMoniker = "Metronom";
 
 @end AppResource;
 
+/* Bildsymbole und das Logo fuer das Info-Fenster, aus den
+ * erzeugten .goh-Dateien. data: reine Datenressource, keine
+ * Objekte, die GEOS instanziieren muesste. */
 @start ICONRESOURCE, data;
 @include "micon.goh"
 @include "mlogo.goh"
 @end ICONRESOURCE;
 
+/* Sichtbare Texte als eigene Ressource, damit sie im ResEdit
+ * uebersetzt werden koennen. StrTempoNames enthaelt die elf
+ * Tempobezeichnungen durch senkrechte Striche getrennt, in
+ * derselben Reihenfolge wie die Grenzwerte in tempoLimit.
+ * Beim Programmstart wird diese Ressource fest im Speicher
+ * gehalten (MemLock auf StrStart), damit STR() unten jederzeit
+ * direkt auf die Texte zeigen kann. */
 @start StringsUI, data;
 
 /* Alle sichtbaren Texte - im ResEdit uebersetzbar. */
@@ -185,6 +277,10 @@
 
 @end StringsUI;
 
+/* Die zwoelf PCM-Klaenge: SndM/H/E steht fuer die Klangart
+ * (mechanisch, Holzblock, elektronisch), die Ziffer fuer die
+ * Stufe 0 = Unterteilung, 1 = leise, 2 = betont, 3 = Glocke.
+ * InitSndChunks() traegt sie in sndChunk[art][stufe] ein. */
 /* Klaenge: je Klangart eine Ressource (SoundMech, SoundHolz, SoundElek) */
 @include "msound.goh"
 
@@ -192,8 +288,19 @@
  *              Oberflaeche
  ***********************************************************************/
 
+/* Oberflaeche als Objektbeschreibungen. GI_comp listet die
+ * Kinder, GII_visibility macht aus einer Gruppe ein Menue
+ * (GIV_POPUP) oder einen Dialog. Listen und Knoepfe schicken
+ * ihre Apply-/Aktionsnachricht an das eingetragene Ziel
+ * (GIGI_destination / GTI_destination): ans Metronomfeld im
+ * UI-Thread oder an den Prozess (Klang-Menues). HINT_... sind
+ * Vorgaben ans Layout der Oberflaeche. */
 @start Interface;
 
+/* Hauptfenster: Menues, Metronomfeld, Bedienleiste und der
+ * (zunaechst geschlossene) Info-Dialog. Feste Groesse, nicht
+ * maximierbar, weil die Zeichnung auf 440 x 320 ausgelegt ist.
+ * Der Hilfe-Kontext TOC ist die Startseite der Hilfe (F1). */
 @object GenPrimaryClass MPrimary = {
     GI_comp = @MFileMenu, @MViewMenu, @MSoundMenu, @MView, @MToolbar,
               @MAboutDialog;
@@ -207,12 +314,15 @@
 
 /* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
 
+/* Datei-Menue; Beenden haengt die Oberflaeche selbst an. */
 @object GenInteractionClass MFileMenu = {
     GI_comp = @MInfoTrigger;
     GII_visibility = GIV_POPUP;
     ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
 }
 
+/* Menuepunkt, der den Info-Dialog oeffnet; 'I' ist der
+ * unterstrichene Menuebuchstabe. */
 @object GenTriggerClass MInfoTrigger = {
     /* \237 = ue; oktal, weil goc nach \x9f auch das b als Hex-Ziffer liest */
     GI_visMoniker = 'I', "Info \237ber Metronom";
@@ -222,6 +332,8 @@
 }
 
 /* Info-Fenster wie bei GeoMoorhuhn lite und dem Rechner */
+/* Info-Dialog: modal, nur ueber den Menuepunkt zu oeffnen
+ * (GIA_NOT_USER_INITIATABLE), mit Name, Version, Logo und OK. */
 @object GenInteractionClass MAboutDialog = {
     GI_visMoniker = "Info \237ber Metronom";
     GI_comp = @MAboutLine1, @MAboutLine2, @MAboutLogoGlyph,
@@ -230,11 +342,15 @@
     GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
+/* Die festen Zeilen des Info-Dialogs als reine Text-/Bild-
+ * Elemente (Glyphs) ohne eigene Bedienung. */
 @object GenGlyphClass MAboutLine1 = { GI_visMoniker = "Metronom"; }
 @object GenGlyphClass MAboutLine2 = { GI_visMoniker = "Version 1.0"; }
 @object GenGlyphClass MAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
 @object GenGlyphClass MAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass MAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
+/* OK schliesst den Dialog (GA_SIGNAL_INTERACTION_COMPLETE) und
+ * ist die Standardaktion (Enter). */
 @object GenTriggerClass MAboutOK = {
     GI_visMoniker = @VMO_CANCEL, "OK";
     GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
@@ -244,12 +360,19 @@
 
 /* ---------- Ansicht ---------- */
 
+/* Ansicht-Menue: Ansichtswahl und Farbtiefe, beides ans
+ * Metronomfeld, das danach neu zeichnet. */
 @object GenInteractionClass MViewMenu = {
     GI_visMoniker = 'A', "Ansicht";
     GI_comp = @MViewList, @MColorGroup;
     GII_visibility = GIV_POPUP;
 }
 
+/* Auswahlgruppe: genau ein Eintrag ist gewaehlt, seine Kennung
+ * (VIEW_ANALOG/VIEW_DIGITAL) geht als selection in der
+ * Apply-Nachricht ans Metronomfeld. Die Anfangswerte hier
+ * werden beim Start durch die gespeicherten Einstellungen
+ * ersetzt. */
 @object GenItemGroupClass MViewList = {
     GI_comp = @MViewAnalog, @MViewDigital;
     GIGI_selection = VIEW_ANALOG;
@@ -265,6 +388,7 @@
     GII_identifier = VIEW_DIGITAL;
 }
 
+/* Untergruppe im Ansicht-Menue fuer die Farbtiefe. */
 @object GenInteractionClass MColorGroup = {
     GI_comp = @MColorList;
     GII_visibility = GIV_SUB_GROUP;
@@ -286,12 +410,15 @@
 
 /* ---------- Klang ---------- */
 
+/* Klang-Menue: Klangart, Glocke und Ausgabe. Alle drei gehen
+ * an den Prozess, weil dort die Klang-Hardware haengt. */
 @object GenInteractionClass MSoundMenu = {
     GI_visMoniker = 'K', "Klang";
     GI_comp = @MStyleList, @MBellGroup, @MOutGroup;
     GII_visibility = GIV_POPUP;
 }
 
+/* Klangart: mechanisch, Holzblock oder elektronisch. */
 @object GenItemGroupClass MStyleList = {
     GI_comp = @MStyleMech, @MStyleHolz, @MStyleElek;
     GIGI_selection = STYLE_MECH;
@@ -311,6 +438,8 @@
     GII_identifier = STYLE_ELEK;
 }
 
+/* Ankreuzfeld "Glocke auf der Eins"; selectedBooleans ist eine
+ * Bitmaske, Bit 0 (Kennung 1) ist hier das einzige Feld. */
 @object GenBooleanGroupClass MBellGroup = {
     GI_comp = @MBellBool;
     GBGI_selectedBooleans = 1;
@@ -322,6 +451,7 @@
     GBI_identifier = 1;
 }
 
+/* Untergruppe fuer die Ausgabe: Soundkarte oder Synthesizer. */
 @object GenInteractionClass MOutGroup = {
     GI_comp = @MOutList;
     GII_visibility = GIV_SUB_GROUP;
@@ -343,6 +473,11 @@
 
 /* ---------- Metronomfeld: feste Groesse 440 x 320 ---------- */
 
+/* Fensterbereich fuer das Metronomfeld. Die Ansicht ist genau
+ * so gross wie ihr Inhalt (keine Rollbalken), kann den
+ * Tastaturfokus bekommen und ist anfangs Fokus und Ziel der
+ * Tastatur (HINT_DEFAULT_FOCUS/TARGET), damit Leertaste und
+ * Pfeile ohne vorherigen Klick wirken. */
 @object GenViewClass MView = {
     GVI_content = @MContent;
     GVI_attrs = @default | GVA_FOCUSABLE;
@@ -358,6 +493,9 @@
 
 /* ---------- Bedienleiste ---------- */
 
+/* Bedienleiste unter dem Feld: Tempo, Takt, Unterteilung,
+ * Tippen und Start/Stopp nebeneinander, ueber die Fensterbreite
+ * verteilt. */
 @object GenInteractionClass MToolbar = {
     GI_comp = @MTempoValue, @MMeterBox, @MSubBox, @MTapTrigger,
               @MStartTrigger;
@@ -367,6 +505,10 @@
     HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
 }
 
+/* Tempo-Eingabefeld mit Drehknoepfen. Werte sind WWFixed
+ * (Festkomma mit 16 Bit Nachkomma), daher MakeWWFixed();
+ * gezaehlt wird in ganzen Schlaegen je Minute. Jede Aenderung
+ * geht als MSG_METRO_SET_TEMPO ans Metronomfeld. */
 @object GenValueClass MTempoValue = {
     GI_visMoniker = 'e', "Tempo:";
     GVLI_value = MakeWWFixed(100);
@@ -378,6 +520,7 @@
 }
 
 /* Aufklapplisten zeigen ihren eigenen Namen nicht: Rahmen mit Namen */
+/* Rahmen mit Beschriftung um die Takt-Aufklappliste. */
 @object GenInteractionClass MMeterBox = {
     GI_visMoniker = 'T', "Takt:";
     GI_comp = @MMeterList;
@@ -386,6 +529,9 @@
 }
 
 /* Kennung = Zaehler | Nenner << 8 */
+/* Taktarten als Aufklappliste (nur die gewaehlte Zeile ist
+ * sichtbar). Die Kennung packt Zaehler und Nenner in ein Wort:
+ * unten der Zaehler, oben der Nenner (0x0404 = 4/4). */
 @object GenItemGroupClass MMeterList = {
     GI_comp = @MM14, @MM24, @MM34, @MM44, @MM54, @MM64, @MM74,
               @MM38, @MM58, @MM68, @MM78, @MM98, @MM128;
@@ -409,6 +555,7 @@
 @object GenItemClass MM98  = { GI_visMoniker = "9/8";  GII_identifier = 0x0809; }
 @object GenItemClass MM128 = { GI_visMoniker = "12/8"; GII_identifier = 0x080c; }
 
+/* Rahmen mit Beschriftung um die Unterteilungs-Liste. */
 @object GenInteractionClass MSubBox = {
     GI_visMoniker = 'U', "Unterteilung:";
     GI_comp = @MSubList;
@@ -416,6 +563,7 @@
     HINT_CENTER_CHILDREN_VERTICALLY;
 }
 
+/* Unterteilung: Kennung = Klicks je Schlag (1 bis 4). */
 @object GenItemGroupClass MSubList = {
     GI_comp = @MSub1, @MSub2, @MSub3, @MSub4;
     GIGI_selection = 1;
@@ -429,12 +577,16 @@
 @object GenItemClass MSub3 = { GI_visMoniker = "Triolen";     GII_identifier = 3; }
 @object GenItemClass MSub4 = { GI_visMoniker = "Sechzehntel"; GII_identifier = 4; }
 
+/* Tippen-Knopf: jeder Druck ist ein vorgeklopfter Schlag,
+ * aus dem Abstand rechnet Tap() das Tempo. */
 @object GenTriggerClass MTapTrigger = {
     GI_visMoniker = 'p', "Tippen";
     GTI_destination = @MMetro;
     GTI_actionMsg = MSG_METRO_TAP;
 }
 
+/* Start/Stopp-Knopf; seine Beschriftung wechselt je nach
+ * Laufzustand (SetStartMoniker()). */
 @object GenTriggerClass MStartTrigger = {
     GI_visMoniker = "Start";
     GTI_destination = @MMetro;
@@ -443,6 +595,10 @@
 
 @end Interface;
 
+/* Inhalt der GenView in eigener Ressource: nur das
+ * Metronomfeld. Es hat keine eigenen Instanzdaten, der ganze
+ * Zustand steht in den statischen Variablen unten - es gibt
+ * genau ein Metronom je Programmstart. */
 @start Content;
 
 @object MContentClass MContent = {
@@ -458,6 +614,14 @@
  *              Zustand
  ***********************************************************************/
 
+/* Gemeinsamer Zustand. Einstellungen mit den Anfangswerten,
+ * die ReadSettings() beim Start aus der GEOS.INI ueberschreibt
+ * und WriteSettings() beim Beenden zurueckschreibt. accent[]
+ * ist die Betonungsstufe je Schlag (Index 0 = Eins), nur die
+ * ersten sNum Eintraege gelten. sStyle, sOut und sBell liest
+ * der Prozess-Thread beim Abspielen, die uebrigen der
+ * UI-Thread; geschrieben werden sie jeweils nur von einer
+ * Seite, daher keine Sperren. */
 /* Einstellungen */
 static word    sTempo = 100;
 static byte    sView = VIEW_ANALOG;
@@ -469,6 +633,23 @@ static byte    sOut = OUT_DIGITAL;
 static byte    sBell = 1;
 static byte    accent[MAX_BEATS];
 
+/* Laufzustand, nur vom UI-Thread angefasst:
+ * sRun: laeuft das Metronom? sTimerPending: ist schon ein
+ * Timer unterwegs (verhindert doppelte Timer)?
+ * sLast/sStart: TimerGetCount()-Zeiten (60 Ticks je Sekunde).
+ * sAcc: Rest-Akkumulator der Tempo-Rechnung, 3600 Einheiten
+ * sind eine Unterteilung (siehe MSG_METRO_ANIM).
+ * sBeatTotal zaehlt alle Schlaege seit Start (Pendelseite),
+ * sBars die vollen Takte, sBeat den Schlag im Takt und
+ * sSubIdx die Unterteilung im Schlag, beides ab 0.
+ * sAngle ist der Pendelwinkel in halben Grad, sDrawnAngle der
+ * zuletzt gezeichnete; 0x7fff heisst "noch nichts gezeichnet".
+ * sLamp zaehlt die Leucht-Ticks der Taktlampe herunter, der
+ * Wert -100 markiert "schon ausgeschaltet gezeichnet".
+ * sDrawnBar/sDrawnSec merken, was Fortschrittsbalken und
+ * Laufzeit zuletzt zeigten (0xffff = noch nichts), damit nur
+ * bei Aenderung neu gezeichnet wird. tapT/tapCnt: die letzten
+ * fuenf Tipp-Zeiten fuer Tap(). */
 /* Lauf (UI-Thread) */
 static Boolean sRun;
 static Boolean sTimerPending;
@@ -487,17 +668,34 @@ static word    sDrawnBar = 0xffff, sDrawnSec = 0xffff;
 static dword   tapT[5];
 static word    tapCnt;
 
+/* Zeichenkontext (GState) der laufenden Zeichnung und der
+ * Ursprung des Metronomfelds im Fenster. Alle Paint-Funktionen
+ * zeichnen in curGs mit feldbezogenen Koordinaten; wer eine
+ * Zeichnung beginnt (MSG_VIS_DRAW oder BeginDirect), setzt
+ * curGs und die Verschiebung um orgX/orgY. */
 static GStateHandle curGs;
 static sword   orgX, orgY;
 
+/* Klang-Hardware, nur vom Prozess-Thread benutzt: hStream ist
+ * der Sample-Kanal der Soundkarte (NullHandle ohne passende
+ * Karte), dacOn sagt, ob er gerade eingeschaltet ist.
+ * hNote[stufe] sind vier Synthesizer-Noten, sndChunk[art][stufe]
+ * die Adressen der PCM-Klaenge in ihren Ressourcen. */
 /* Klang (Prozess-Thread) */
 static MemHandle hStream;
 static Boolean   dacOn;
 static MemHandle hNote[4];
 static optr      sndChunk[3][4];
 
+/* Text-Chunk direkt als C-Zeichenkette lesen. Geht nur, weil
+ * die StringsUI-Ressource beim Start festgehalten wird
+ * (MemLock), ihre Chunks also nicht weggeraeumt werden. */
 #define STR(o)  ((char *) LMemDeref(o))
 
+/* Traegt die Adressen der zwoelf PCM-Klaenge in sndChunk ein:
+ * Zeile = Klangart (mechanisch, Holz, elektronisch),
+ * Spalte = Stufe (Unterteilung, leise, betont, Glocke).
+ * Die @-Namen sind die Chunk-Adressen aus msound.goh. */
 static void
 InitSndChunks(void)
 {
@@ -509,6 +707,12 @@ InitSndChunks(void)
     sndChunk[2][2] = @SndE2; sndChunk[2][3] = @SndE3;
 }
 
+/* Setzt accent[] auf die uebliche Betonung der Taktart sNum/sDen:
+ * Eins = Glocke, alle anderen leise, bei Achtel-Takten dazu
+ * betonte Schwerpunkte (6/8 und 12/8 alle drei Achtel, 5/8 als
+ * 3+2, 7/8 als 2+2+3). Wird beim Start vor dem Lesen der
+ * gespeicherten Betonungen und bei jedem Taktwechsel gerufen;
+ * ein Taktwechsel verwirft also eigene Betonungen. */
 /* Standard-Betonung je Taktart: Eins = Glocke, Schwerpunkte betont */
 static void
 DefaultAccents(void)
@@ -528,6 +732,9 @@ DefaultAccents(void)
     }
 }
 
+/* Begrenzt ein Tempo auf TEMPO_MIN..TEMPO_MAX und gibt es
+ * zurueck. Alle Tempo-Eingaenge (Feld, Tasten, Tippen, Skala,
+ * INI) laufen hier durch. */
 static word
 ClampTempo(word t)
 {
@@ -540,8 +747,14 @@ ClampTempo(word t)
  *              Klang
  ***********************************************************************/
 
+/* Die Klangfunktionen liegen in einem eigenen Codesegment,
+ * damit sie nur bei Bedarf in den Speicher geholt werden;
+ * #pragma code_seg() weiter unten kehrt zum Standardsegment
+ * zurueck. */
 #pragma code_seg("SoundCode")
 
+/* Ein Synthesizer-Klang: Instrument (patch), Tonhoehe in Hz,
+ * Lautstaerke (DYNAMIC_...) und Dauer in Millisekunden. */
 typedef struct {
     word patch;
     word freq;
@@ -549,6 +762,11 @@ typedef struct {
     word ms;
 } SynthDef;
 
+/* Synthesizer-Ersatzklaenge, falls keine Soundkarte da ist
+ * oder der Synthesizer gewaehlt wurde: [Klangart][Stufe] wie
+ * bei sndChunk. Betont ist lauter und teils hoeher als leise,
+ * die Glocke klingt am laengsten. Die genauen Tonhoehen sind
+ * nach Gehoer gewaehlt, eine Herleitung steht nirgends. */
 /* je Klangart: Unterteilung, leise, betont, Glocke */
 static const SynthDef synthTab[3][4] = {
     { { IP_WOODBLOCK, 2637, DYNAMIC_PP, 20 },
@@ -565,6 +783,12 @@ static const SynthDef synthTab[3][4] = {
       { IP_LEAD_SQUARE, 1760, DYNAMIC_FF, 60 } }
 };
 
+/* Belegt die Klang-Hardware beim Programmstart: vier
+ * Synthesizer-Noten (eine je Stufe) und, falls ein Treiber
+ * Sample-Wiedergabe meldet, einen Sample-Kanal. Was nicht zu
+ * bekommen ist, bleibt NullHandle; der Rest des Programms
+ * prueft das vor jeder Benutzung. Veraendert hNote, hStream
+ * und sndChunk. */
 static void
 SoundInit(void)
 {
@@ -572,6 +796,9 @@ SoundInit(void)
     SoundDriverCapability cap;
 
     InitSndChunks();
+    /* Noten schon hier belegen, damit beim Klick keine Zeit
+     * fuer die Belegung verloren geht; Tonhoehe und Dauer
+     * stellt PlayLevel() vor jedem Spielen neu ein. */
     for (i = 0; i < 4; i++) {
         if (SoundAllocMusicNote(IP_WOODBLOCK, IT_STANDARD_TABLE, 2093,
                                 DYNAMIC_FF, SSDTT_MSEC, 25, &hNote[i])
@@ -579,6 +806,8 @@ SoundInit(void)
             hNote[i] = NullHandle;
         }
     }
+    /* Sample-Kanal nur anfordern, wenn der Treiber Stimmen
+     * dafuer meldet (voices > 0). */
     hStream = NullHandle;
     SoundSampleDriverInfo(&voices, &cap);
     if (voices) {
@@ -588,6 +817,11 @@ SoundInit(void)
     }
 }
 
+/* Schaltet den Sample-Kanal der Soundkarte ein (11025 Hz wie
+ * die Klaenge), aber nur wenn die Soundkarte als Ausgabe
+ * gewaehlt ist und der Kanal noch aus ist. dacOn merkt den
+ * Zustand. Gerufen beim Start des Metronoms und beim
+ * Umschalten der Ausgabe waehrend des Laufs. */
 static void
 SoundOn(void)
 {
@@ -600,6 +834,9 @@ SoundOn(void)
     }
 }
 
+/* Schaltet den Sample-Kanal aus und stoppt alle
+ * Synthesizer-Noten, damit nach Stopp nichts nachklingt.
+ * Die Belegungen bleiben fuer den naechsten Start bestehen. */
 static void
 SoundOff(void)
 {
@@ -613,6 +850,8 @@ SoundOff(void)
     }
 }
 
+/* Gibt beim Programmende alle Klang-Belegungen frei
+ * (Kanal und Noten) und setzt die Handles auf NullHandle. */
 static void
 SoundExit(void)
 {
@@ -630,6 +869,17 @@ SoundExit(void)
     }
 }
 
+/* Spielt einen Klick der Stufe level; rate ist die Zahl der
+ * Klicks je Minute (Tempo mal Unterteilung). Laeuft im
+ * Prozess-Thread, bestellt ueber MSG_MP_PLAY. Stumm
+ * (LV_MUTE) und ungueltige Stufen spielen nichts; ohne
+ * Glocke (sBell = 0) wird aus der Glocke ein betonter Klick.
+ * Der Klang wird auf 80 % des Abstands zum naechsten Klick
+ * gekuerzt, weil die Soundkarte Klaenge nacheinander spielt
+ * und ein langer Klang sonst alle folgenden verspaeten wuerde:
+ * Abstand in Sekunden ist 60/rate, davon 80 % sind 48/rate;
+ * mal Abtastrate ergibt die Bytezahl, mal 1000 die
+ * Millisekunden fuer den Synthesizer. */
 /* level: LV_SOFT..LV_BELL oder LV_SUB; rate = Tempo * Unterteilung */
 static void
 PlayLevel(word level, word rate)
@@ -645,6 +895,11 @@ PlayLevel(word level, word rate)
     maxBytes = (dword) SAMPLE_RATE * 48UL / rate;
     maxMs = 48000UL / rate;
 
+    /* Soundkarte: PCM-Bytes aus der Ressource holen. Dafuer
+     * wird der Speicherblock kurz festgehalten (MemLock),
+     * die Chunk-Adresse dereferenziert und danach wieder
+     * freigegeben; DACPF_CATENATE reiht den Klang hinter den
+     * vorigen statt ihn abzubrechen. */
     if (sOut == OUT_DIGITAL && dacOn) {
         optr                    o = sndChunk[sStyle][idx];
         byte                   *p;
@@ -661,6 +916,10 @@ PlayLevel(word level, word rate)
         sfd.SFD_playFlags = DACPF_CATENATE;
         SoundPlayToSampleStream(hStream, (const word *) p, size, &sfd);
         MemUnlock(OptrToHandle(o));
+    /* Synthesizer bzw. PC-Lautsprecher: die Note der Stufe
+     * erst stoppen, dann mit Tonhoehe, Lautstaerke und
+     * (begrenzter, mindestens 10 ms langer) Dauer neu
+     * einstellen und spielen. */
     } else if (hNote[idx]) {
         const SynthDef *d = &synthTab[sStyle][idx];
         word ms = d->ms;
@@ -679,6 +938,13 @@ PlayLevel(word level, word rate)
  *              Prozess: Start, Ende, Einstellungen, Klang
  ***********************************************************************/
 
+/* Liest die Einstellungen aus der GEOS.INI (Abschnitt
+ * [Metronom]) in die Zustandsvariablen. InitFileReadInteger
+ * liefert einen Fehlercode: 0 heisst "Wert gelesen", deshalb
+ * steht ueberall die Verneinung. Jeder Wert wird auf seinen
+ * gueltigen Bereich geprueft, sonst bleibt der Anfangswert.
+ * Die Farben liest der Programmstart selbst, weil er wissen
+ * muss, ob ueberhaupt ein Wert gespeichert war. */
 static void
 ReadSettings(void)
 {
@@ -696,6 +962,10 @@ ReadSettings(void)
     if (!InitFileReadInteger(INI_CAT, "Klang", &w) && w <= STYLE_ELEK) sStyle = (byte) w;
     if (!InitFileReadInteger(INI_CAT, "Ausgabe", &w) && w <= OUT_SYNTH) sOut = (byte) w;
     if (!InitFileReadInteger(INI_CAT, "Glocke", &w)) sBell = (w != 0);
+    /* Erst die Standard-Betonung, dann gespeicherte
+     * Betonungen darueberlegen: je Schlag 2 Bit, Schlaege
+     * 1 bis 8 in Akzente1, 9 bis 12 in Akzente2. Akzente2
+     * wird nur gelesen, wenn Akzente1 vorhanden war. */
     DefaultAccents();
     /* Betonungen: je Schlag 2 Bit */
     if (!InitFileReadInteger(INI_CAT, "Akzente1", &w)) {
@@ -707,6 +977,9 @@ ReadSettings(void)
     }
 }
 
+/* Schreibt alle Einstellungen in die GEOS.INI zurueck, die
+ * Betonungen wieder zu 2 Bit je Schlag gepackt.
+ * InitFileCommit() macht die Aenderungen dauerhaft. */
 static void
 WriteSettings(void)
 {
@@ -727,6 +1000,12 @@ WriteSettings(void)
     InitFileCommit();
 }
 
+/* Programmstart im Prozess-Thread: Texte festhalten,
+ * Einstellungen und Klang-Hardware vorbereiten, dann die
+ * Oberflaeche aufbauen lassen (@callsuper) und alle
+ * Bedienelemente auf die gespeicherten Werte stellen.
+ * Ohne Soundkarte wird der Menuepunkt "Soundkarte"
+ * ausgegraut und der Synthesizer gewaehlt. */
 @method MProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
 {
     DisplayScheme ds;
@@ -741,6 +1020,9 @@ WriteSettings(void)
     SoundInit();
     if (!hStream) sOut = OUT_SYNTH;
 
+    /* Erst hier baut die Oberklasse Fenster und Menues aus
+     * den @object-Beschreibungen; danach koennen die Elemente
+     * angesprochen werden. */
     @callsuper();
 
     /* Bei 16 Farben (oder weniger) gleich "16 Farben" waehlen */
@@ -749,6 +1031,9 @@ WriteSettings(void)
         dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
         if (dc != DC_COLOR_8 && dc != DC_GRAY_8 && dc != DC_CF_RGB) sRgb = 0;
     }
+    /* Gespeicherte Werte in die Bedienelemente uebertragen.
+     * FALSE heisst: keine Apply-Nachricht zurueckschicken,
+     * der Zustand steht ja schon in den Variablen. */
     @call MTempoValue::MSG_GEN_VALUE_SET_INTEGER_VALUE(sTempo, FALSE);
     @call MViewList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sView, FALSE);
     @call MColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
@@ -763,9 +1048,15 @@ WriteSettings(void)
         /* keine Soundkarte mit Sample-Wiedergabe */
         @call MOutDigital::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
     }
+    /* Erstes vollstaendiges Zeichnen des Felds anstossen
+     * (asynchron, der UI-Thread malt, sobald er drankommt). */
     @send MMetro::MSG_VIS_REDRAW_ENTIRE_OBJECT();
 }
 
+/* Programmende: Lauf anhalten, einen noch ausstehenden Timer
+ * stoppen, Klang-Hardware freigeben, Einstellungen speichern
+ * und die Texte wieder freigeben. Die Rueckgabe der
+ * Oberklasse entscheidet ueber das Schliessen. */
 @method MProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
 {
     sRun = FALSE;
@@ -779,26 +1070,38 @@ WriteSettings(void)
     return @callsuper();
 }
 
+/* Klick-Bestellung vom UI-Thread (FireClick): hier im
+ * Prozess-Thread abspielen, damit ein blockierender
+ * Soundtreiber das Pendel nicht anhaelt. */
 @method MProcessClass, MSG_MP_PLAY
 {
     PlayLevel(level, rate);
 }
 
+/* Metronom gestartet: Sample-Kanal einschalten, falls
+ * Soundkarte gewaehlt ist (SoundOn prueft das selbst). */
 @method MProcessClass, MSG_MP_SOUND_ON
 {
     SoundOn();
 }
 
+/* Metronom gestoppt: Kanal aus, Noten stumm. */
 @method MProcessClass, MSG_MP_SOUND_OFF
 {
     SoundOff();
 }
 
+/* Klang-Menue: neue Klangart merken; sie wirkt ab dem
+ * naechsten Klick, auch mitten im Lauf. */
 @method MProcessClass, MSG_MP_SET_STYLE
 {
     sStyle = (byte) selection;
 }
 
+/* Ausgabe-Menue: auf Synthesizer umschalten schaltet den
+ * Sample-Kanal sofort aus; auf Soundkarte schaltet ihn nur
+ * ein, wenn das Metronom gerade laeuft (sonst erst beim
+ * naechsten Start ueber MSG_MP_SOUND_ON). */
 @method MProcessClass, MSG_MP_SET_OUTPUT
 {
     sOut = (byte) selection;
@@ -812,6 +1115,8 @@ WriteSettings(void)
     }
 }
 
+/* Ankreuzfeld "Glocke auf der Eins": Bit 0 der Maske
+ * selectedBooleans in sBell uebernehmen. */
 @method MProcessClass, MSG_MP_SET_BELL
 {
     sBell = (selectedBooleans & 1) ? 1 : 0;
@@ -821,6 +1126,12 @@ WriteSettings(void)
  *              Inhalt: Tastatur an das Metronomfeld
  ***********************************************************************/
 
+/* Tastatur: Nur echte Tastendruecke ohne Alt/Strg gehen als
+ * MSG_METRO_KEY ans Metronomfeld. Loslassen (CF_RELEASE),
+ * Umschalt-Tasten (CF_STATE_KEY) und Alt/Strg-Kombinationen
+ * (Menue-Kuerzel) bleiben bei der Oberklasse, damit z. B.
+ * Alt+A das Ansicht-Menue oeffnet statt zu tippen. Die
+ * Umschalt-Tasten stehen im oberen Byte von flags. */
 @method MContentClass, MSG_META_KBD_CHAR
 {
     if (!(flags & CF_RELEASE) && !(flags & CF_STATE_KEY) &&
@@ -835,8 +1146,15 @@ WriteSettings(void)
  *              Zeichnen
  ***********************************************************************/
 
+/* Alle Zeichenfunktionen in einem eigenen Codesegment,
+ * wie der Klang oben. */
 #pragma code_seg("DrawCode")
 
+/* Farbtabelle zu den CL_...-Namen, in derselben Reihenfolge:
+ * erste Zahl der Farbindex fuer 16-Farben-Anzeigen, danach
+ * Rot, Gruen, Blau fuer Echtfarben. In 16 Farben fallen
+ * aehnliche Toene zusammen (z. B. beide Holztoene auf Index 6),
+ * die Zeichnung bleibt aber dieselbe. */
 /* Index (16 Farben), R, G, B */
 static const byte colTab[27][4] = {
     {  7, 0xAA, 0xAA, 0xAA },   /* Hintergrund wie das GEOS-Fenster */
@@ -868,6 +1186,9 @@ static const byte colTab[27][4] = {
     {  8, 0x70, 0x70, 0x70 },   /* LCD-Rahmen */
 };
 
+/* Fuellfarbe auf die logische Farbe c setzen: als RGB, wenn
+ * Echtfarben gewaehlt sind (sRgb), sonst als 16-Farben-Index.
+ * Wirkt auf curGs, den laufenden Zeichenkontext. */
 static void
 GArea(byte c)
 {
@@ -875,6 +1196,7 @@ GArea(byte c)
     else GrSetAreaColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
 }
 
+/* Schriftfarbe auf die logische Farbe c setzen, wie GArea(). */
 static void
 GText(byte c)
 {
@@ -882,6 +1204,7 @@ GText(byte c)
     else GrSetTextColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
 }
 
+/* Linienfarbe auf die logische Farbe c setzen, wie GArea(). */
 static void
 GLine(byte c)
 {
@@ -889,6 +1212,9 @@ GLine(byte c)
     else GrSetLineColor(curGs, CF_INDEX, colTab[c][0], 0, 0);
 }
 
+/* Schrift in curGs einstellen: serifenlose Systemschrift in
+ * der angegebenen Punktgroesse, fett oder normal. Die Groesse
+ * ist ein WWFixed-Wert, daher MakeWWFixed(). */
 static void
 Font(word size, Boolean bold)
 {
@@ -897,6 +1223,12 @@ Font(word size, Boolean bold)
     else GrSetTextStyle(curGs, 0, TS_BOLD);
 }
 
+/* Schreibt die Zahl v ohne Vorzeichen als Dezimaltext nach buf
+ * (ohne fuehrende Nullen) und gibt die Stellenzahl zurueck.
+ * Der Puffer muss mindestens 6 Zeichen fassen. Die Ziffern
+ * entstehen rueckwaerts in t und werden umgedreht kopiert;
+ * die do-Schleife stellt sicher, dass auch die 0 eine Ziffer
+ * bekommt. */
 static word
 UtoA(word v, char *buf)
 {
@@ -911,6 +1243,9 @@ UtoA(word v, char *buf)
     return n;
 }
 
+/* Zeichnet len Zeichen von s so, dass der Text waagerecht um
+ * cx zentriert ist; y ist die Oberkante. Schrift und Farbe
+ * muessen vorher eingestellt sein. */
 static void
 TextCentered(sword cx, sword y, const char *s, word len)
 {
@@ -918,6 +1253,10 @@ TextCentered(sword cx, sword y, const char *s, word len)
     GrDrawText(curGs, cx - (sword) (w / 2), y, s, len);
 }
 
+/* Sucht das n-te Feld (ab 0) in einer durch senkrechte Striche
+ * getrennten Zeichenkette und gibt einen Zeiger darauf sowie
+ * seine Laenge in *len zurueck. Es wird nichts kopiert, der
+ * Zeiger zeigt in die Originalzeichenkette. */
 /* n-tes Feld aus "a|b|c" */
 static const char *
 Field(const char *s, word n, word *len)
@@ -930,8 +1269,13 @@ Field(const char *s, word n, word *len)
     return s;
 }
 
+/* Untergrenzen der Tempobezeichnungen ab Largo: ab 46 Largo,
+ * ab 60 Larghetto und so weiter bis Prestissimo ab 200.
+ * Darunter gilt Grave. Reihenfolge wie in StrTempoNames. */
 static const word tempoLimit[10] = { 46, 60, 66, 76, 90, 98, 112, 140, 168, 200 };
 
+/* Tempobezeichnung zum aktuellen sTempo als Zeiger und Laenge
+ * (aus StrTempoNames), z. B. "Allegro" bei 112 bis 139. */
 static const char *
 TempoName(word *len)
 {
@@ -940,6 +1284,9 @@ TempoName(word *len)
     return Field(STR(@StrTempoNames), i, len);
 }
 
+/* Sinus eines Winkels in halben Grad, Ergebnis mal 1024.
+ * Die Tabelle deckt 0 bis 180 halbe Grad (0 bis 90 Grad) ab;
+ * negative Winkel spiegeln das Vorzeichen. */
 /* sin/cos in halben Grad (-180..180), Ergebnis * 1024 */
 static sword
 SinHd(sword hd)
@@ -948,6 +1295,9 @@ SinHd(sword hd)
     return (sword) sinTab[hd];
 }
 
+/* Cosinus in halben Grad, Ergebnis mal 1024, ueber
+ * cos(x) = sin(90 Grad - x), in halben Grad also sin(180 - hd).
+ * Das Vorzeichen des Winkels spielt keine Rolle. */
 static sword
 CosHd(sword hd)
 {
@@ -955,6 +1305,12 @@ CosHd(sword hd)
     return (sword) sinTab[180 - hd];
 }
 
+/* Hoehe des Laufgewichts auf der Skala zum Tempo t: 40 steht
+ * oben (SCALE_TOP), 208 unten, dazwischen gleichmaessig
+ * verteilt (beim echten Metronom ist die Skala nicht linear,
+ * hier bewusst einfach). Ausserhalb von 40..208 wird auf das
+ * Skalenende begrenzt. Die +84 ist die halbe Teilung (168/2)
+ * und rundet statt abzuschneiden. */
 static sword
 YOfTempo(word t)
 {
@@ -963,6 +1319,9 @@ YOfTempo(word t)
     return SCALE_TOP + (sword) (((sdword) (t - 40) * SCALE_SPAN + 84) / 168);
 }
 
+/* Umkehrung von YOfTempo(): Tempo zur Hoehe y, fuer Klicks in
+ * die Skala. Ergebnis liegt immer zwischen 40 und 208, der
+ * volle Bereich 30..250 geht nur ueber Feld und Tasten. */
 static word
 TempoOfY(sword y)
 {
@@ -974,6 +1333,9 @@ TempoOfY(sword y)
 
 /* ---------- Analog: Holz-Metronom ---------- */
 
+/* Tempobezeichnung gross ueber dem Gehaeuse. Erst den
+ * Streifen mit Hintergrundfarbe loeschen, damit beim
+ * Tempo-Wechsel keine Reste des alten Worts stehen bleiben. */
 static void
 PaintTitle(void)
 {
@@ -988,6 +1350,8 @@ PaintTitle(void)
     TextCentered(CX, 4, p, len);
 }
 
+/* Schild im Sockel mit der Nummer des aktuellen Schlags
+ * (ab 1 gezaehlt). Im Stillstand steht dort die 1. */
 static void
 PaintBeatBox(void)
 {
@@ -1004,6 +1368,11 @@ PaintBeatBox(void)
     TextCentered(CX, 274, buf, n);
 }
 
+/* Taktlampe im Sockel: rot bei der Glocke, gelb bei einem
+ * hoerbaren Schlag, dunkel sonst (Stillstand, stummer Schlag
+ * oder Leuchtzeit vorbei). accent[sBeat] ist die Stufe des
+ * gerade laufenden Schlags. Der weisse Fleck ist ein
+ * Glanzlicht und erscheint nur bei leuchtender Lampe. */
 static void
 PaintLamp(void)
 {
@@ -1022,6 +1391,9 @@ PaintLamp(void)
     }
 }
 
+/* Sockel des Gehaeuses als Trapez mit Lichtkante oben, links
+ * die Taktart als Text (z. B. "3/4"), in der Mitte das
+ * Schlagnummern-Schild und rechts die Taktlampe. */
 static void
 PaintBase(void)
 {
@@ -1037,6 +1409,7 @@ PaintBase(void)
     GrDrawPolygon(curGs, base, 4);
     GLine(CL_WOODHI);
     GrDrawLine(curGs, CX - 118, 264, CX + 118, 264);
+    /* Taktart aus Zaehler, Schraegstrich und Nenner zusammensetzen. */
     /* Taktart links im Sockel */
     n = UtoA(sNum, buf);
     buf[n++] = '/';
@@ -1048,6 +1421,13 @@ PaintBase(void)
     PaintLamp();
 }
 
+/* Pendel in der Stellung sAngle zeichnen: Stange vom
+ * Drehpunkt (CX, PIV_Y) zur Spitze, darauf das Laufgewicht
+ * auf der Hoehe des eingestellten Tempos. Sinus und Cosinus
+ * des Winkels (mal 1024) drehen alle Punkte; die
+ * sdword-Rechnung verhindert Ueberlauf bei der Multiplikation.
+ * Die Stange wird erst breit und dunkel, dann schmaler und
+ * hell darueber gezeichnet, das gibt einen Rand. */
 /* Pendel: Stange mit Laufgewicht */
 static void
 PaintRod(void)
@@ -1068,6 +1448,9 @@ PaintRod(void)
     GrDrawLine(curGs, CX, PIV_Y, tx, ty);
     GrSetLineWidth(curGs, MakeWWFixed(1));
 
+    /* Mitte des Gewichts im Abstand d vom Drehpunkt; die vier
+     * Ecken wu/wv sind seine Form in Pendel-Koordinaten
+     * (laengs/quer zur Stange) und werden mitgedreht. */
     /* Laufgewicht: Mitte auf der Skalenhoehe des Tempos */
     d = PIV_Y - YOfTempo(sTempo);
     gx = CX + (sword) (((sdword) d * s) / 1024);
@@ -1091,6 +1474,10 @@ PaintRod(void)
     GrFillEllipse(curGs, CX - 4, PIV_Y - 4, CX + 4, PIV_Y + 4);
 }
 
+/* Tempo-Skala im Fenster: helle Flaeche, Mittellinie und
+ * Striche mit Zahlen, links die runden Zehner 40..200, rechts
+ * versetzt 50..210, wobei 210 auf das Skalenende 208
+ * begrenzt wird. Die Hoehen kommen aus YOfTempo(). */
 static void
 PaintScale(void)
 {
@@ -1119,6 +1506,11 @@ PaintScale(void)
     }
 }
 
+/* Gehaeuse-Koerper mit Tempo-Schild, dunklem Fenster, Skala
+ * und Pendel. Wird bei jedem Pendelschritt neu gezeichnet
+ * (MovePendulum begrenzt das auf den Pendel-Rahmen), deshalb
+ * ohne Dach und Sockel. Merkt sich in sDrawnAngle die
+ * gezeichnete Pendelstellung. */
 /* Gehaeuse ohne Spitze und Sockel: wird bei jedem Pendelschritt
  * neu gezeichnet */
 static void
@@ -1139,6 +1531,7 @@ PaintBody(void)
     GrDrawPolygon(curGs, body, 4);
     GLine(CL_WOODHI);
     GrDrawLine(curGs, CX - 47, 60, CX - 98, 260);
+    /* Schild oben am Gehaeuse mit dem Tempo als Zahl. */
     /* Schild mit dem Tempo */
     GArea(CL_PLAQUE);
     GrFillRoundRect(curGs, CX - 28, 62, CX + 28, 84, 4);
@@ -1146,6 +1539,7 @@ PaintBody(void)
     Font(18, TRUE);
     GText(CL_WHITE);
     TextCentered(CX, 63, buf, n);
+    /* Dunkles Fenster, darin Skala und davor das Pendel. */
     /* Fenster mit Skala */
     GArea(CL_WIN);
     GrFillPolygon(curGs, ODD_EVEN, win, 4);
@@ -1154,6 +1548,11 @@ PaintBody(void)
     sDrawnAngle = sAngle;
 }
 
+/* Umschliessendes Rechteck des Pendels bei Winkel hd, in
+ * *l/*t/*r/*b. Beruecksichtigt Stangenspitze, Drehpunkt und
+ * das Laufgewicht mit 16 Punkten Rand, plus etwas Zugabe fuer
+ * Linienbreite und Umriss. MovePendulum() nutzt es, um nur
+ * den noetigen Ausschnitt neu zu zeichnen. */
 /* Rahmen um das Pendel (Stange und Laufgewicht) bei Winkel hd */
 static void
 PendBox(sword hd, sword *l, sword *t, sword *r, sword *b)
@@ -1174,6 +1573,14 @@ PendBox(sword hd, sword *l, sword *t, sword *r, sword *b)
     *l -= 4; *r += 5; *t -= 4;
 }
 
+/* Pendel auf sAngle bringen, ohne das ganze Bild neu zu
+ * malen: Die Rahmen um alte und neue Stellung werden
+ * vereinigt und als Clip-Rechteck gesetzt, dann zeichnet
+ * PaintBody() nur darin. So flackert nichts ausserhalb.
+ * GrSaveState/GrRestoreState sichern den Zeichenkontext,
+ * damit das Clip-Rechteck nicht stehen bleibt. War noch
+ * nichts gezeichnet (sDrawnAngle = 0x7fff), wird der ganze
+ * Koerper gemalt. */
 /* Pendel bewegen: nur den Rahmen um altes und neues Pendel neu zeichnen
  * (kein Flackern des ganzen Gehaeuses) */
 static void
@@ -1197,6 +1604,9 @@ MovePendulum(void)
     GrRestoreState(curGs);
 }
 
+/* Gesamte analoge Ansicht neu zeichnen: Hintergrund,
+ * Tempobezeichnung, Dach, Sockel und Gehaeuse-Koerper.
+ * Reihenfolge ist Maler-Reihenfolge, Spaeteres liegt oben. */
 static void
 PaintAnalog(void)
 {
@@ -1215,10 +1625,19 @@ PaintAnalog(void)
 
 /* ---------- Digital: LCD und Schlagfeld ---------- */
 
+/* Sieben-Segment-Muster der Ziffern 0 bis 9: Bit 0 ist das
+ * obere Segment, dann im Uhrzeigersinn rechts oben, rechts
+ * unten, unten, links unten, links oben, Bit 6 die Mitte.
+ * Dieselbe Reihenfolge benutzt Digit() fuer seine Rechtecke. */
 static const byte segTab[10] = {
     0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F
 };
 
+/* Eine Sieben-Segment-Ziffer im Rechteck x/y mit Breite w,
+ * Hoehe h und Segmentstaerke t, Leuchtfarbe on. d ueber 9
+ * zeichnet eine leere Stelle. Ausgeschaltete Segmente werden
+ * schwach sichtbar gemalt (CL_SEGDIM) wie bei einer echten
+ * LCD-Anzeige, statt sie wegzulassen. */
 /* Sieben-Segment-Ziffer; d > 9 = dunkel */
 static void
 Digit(sword x, sword y, sword w, sword h, sword t, word d, byte on)
@@ -1228,6 +1647,10 @@ Digit(sword x, sword y, sword w, sword h, sword t, word d, byte on)
     word  i;
     sword r[7][4];
 
+    /* Die sieben Segment-Rechtecke in der Reihenfolge von
+     * segTab: oben, rechts oben, rechts unten, unten,
+     * links unten, links oben, Mitte. Die kleinen Abstaende
+     * (+1/-1) trennen die Segmente sichtbar voneinander. */
     r[0][0] = x + t + 1; r[0][1] = y;         r[0][2] = x + w - t - 1; r[0][3] = y + t;
     r[1][0] = x + w - t; r[1][1] = y + t + 1; r[1][2] = x + w;         r[1][3] = m - 1;
     r[2][0] = x + w - t; r[2][1] = m + 1;     r[2][2] = x + w;         r[2][3] = y + h - t - 1;
@@ -1241,6 +1664,10 @@ Digit(sword x, sword y, sword w, sword h, sword t, word d, byte on)
     }
 }
 
+/* n Noten nebeneinander in Farbe c, Hoehe h ab y: ovale
+ * Koepfe unten, Haelse rechts daneben. Ab zwei Noten verbindet
+ * ein Balken die Haelse, Sechzehntel bekommen einen zweiten,
+ * Triolen eine kleine 3 darueber. */
 /* Notenzeichen: n = 1 Viertel, 2 Achtel, 3 Triole, 4 Sechzehntel */
 static void
 Notes(sword x, sword y, sword h, word n, byte c)
@@ -1265,6 +1692,8 @@ Notes(sword x, sword y, sword h, word n, byte c)
     }
 }
 
+/* Kleine Beschriftung als farbiges Etikett mit weisser Schrift
+ * auf der LCD-Flaeche; die Breite wird am Text gemessen. */
 static void
 Tag(sword x, sword y, const char *s)
 {
@@ -1279,6 +1708,9 @@ Tag(sword x, sword y, const char *s)
     GrDrawText(curGs, x, y, s, len);
 }
 
+/* Obere LCD-Anzeige der digitalen Ansicht: Rahmen und dunkle
+ * Flaeche, darin Tempo mit Tempobezeichnung, Taktart und
+ * Unterteilung als Notenzeichen, je mit Etikett darueber. */
 static void
 PaintLcd(void)
 {
@@ -1290,9 +1722,13 @@ PaintLcd(void)
     GrFillRoundRect(curGs, 6, 4, CANVAS_W - 6, 114, 10);
     GArea(CL_LCD);
     GrFillRoundRect(curGs, 8, 6, CANVAS_W - 8, 112, 8);
+    /* Etiketten ueber den drei Anzeigefeldern. */
     Tag(76, 12, STR(@StrTagTempo));
     Tag(270, 12, STR(@StrTagTakt));
     Tag(368, 12, STR(@StrTagSub));
+    /* Tempo: Viertelnote als Zeichen, drei Ziffern (fuehrende
+     * Stellen bleiben leer, Wert 10 in Digit) und darunter
+     * die Tempobezeichnung in normaler Schrift. */
     /* Tempo */
     Notes(36, 46, 38, 1, CL_SEG);
     Digit(62, 32, 30, 52, 6, sTempo >= 100 ? sTempo / 100 : 10, CL_SEG);
@@ -1302,6 +1738,8 @@ PaintLcd(void)
     Font(13, FALSE);
     GText(CL_SEG);
     TextCentered(115, 90, p, len);
+    /* Taktart: Zaehler (bis zweistellig), Schraegstrich als
+     * schmales Viereck, Nenner. x wandert dabei nach rechts. */
     /* Taktart */
     x = 258;
     Digit(x, 40, 18, 34, 4, sNum >= 10 ? sNum / 10 : 10, CL_SEG);
@@ -1319,10 +1757,17 @@ PaintLcd(void)
     }
     x += 22;
     Digit(x, 40, 18, 34, 4, sDen, CL_SEG);
+    /* Unterteilung als Notenzeichen mit sSub Noten. */
     /* Unterteilung */
     Notes(366, 42, 34, sSub, CL_SEG);
 }
 
+/* Rechteck einer Zelle im Schlagfeld: Spalte col (Schlag),
+ * Reihe row (0 = oben/Glocke bis 2 = unten/leise). Die
+ * Spaltenbreite pitch wird in Sechzehntel-Punkten gerechnet,
+ * damit sich die Feldgroesse auch bei krummen Schlagzahlen
+ * (z. B. 7) gleichmaessig verteilt und kein Rest am rechten
+ * Rand bleibt; CELL_GAP wird als Abstand abgezogen. */
 static void
 CellRect(word col, word row, sword *l, sword *t, sword *r, sword *b)
 {
@@ -1333,6 +1778,11 @@ CellRect(word col, word row, sword *l, sword *t, sword *r, sword *b)
     *b = *t + CELL_H;
 }
 
+/* Eine Spalte des Schlagfelds: drei Zellen, von denen so
+ * viele leuchten, wie die Betonungsstufe des Schlags angibt
+ * (Glocke = alle drei, betont = untere zwei, leise = unterste,
+ * stumm = keine) - wie eine Pegelanzeige. Die Spalte des
+ * gerade laufenden Schlags ist heller. */
 static void
 PaintColumn(word col)
 {
@@ -1350,6 +1800,9 @@ PaintColumn(word col)
     }
 }
 
+/* Breite des Fortschrittsbalkens in Punkten: Lage im Takt aus
+ * Schlag, Unterteilung und Rest-Akkumulator, in 1/256 Schlag
+ * gerechnet und auf die Feldbreite umgelegt. Im Stillstand 0. */
 static word
 BarWidth(void)
 {
@@ -1361,6 +1814,10 @@ BarWidth(void)
     return (word) (pos * GRID_W / ((dword) sNum * 256));
 }
 
+/* Fortschrittsbalken im Takt zeichnen und die gezeichnete
+ * Breite in sDrawnBar merken. Unter 7 Punkten wird der
+ * Fuellstand weggelassen, weil das abgerundete Rechteck
+ * sonst falsch aussaehe. */
 static void
 PaintBar(void)
 {
@@ -1375,6 +1832,10 @@ PaintBar(void)
     sDrawnBar = fw;
 }
 
+/* Laufzeit als mm:ss in Sieben-Segment-Ziffern. Sekunden aus
+ * der Tick-Differenz seit sStart (60 Ticks je Sekunde),
+ * Minuten modulo 100, also Anzeige bis 99:59. sDrawnSec merkt
+ * die gezeigte Sekunde, damit nur bei Wechsel gemalt wird. */
 static void
 PaintTime(void)
 {
@@ -1393,6 +1854,7 @@ PaintTime(void)
     sDrawnSec = sec;
 }
 
+/* Taktzaehler als vier Ziffern, modulo 10000. */
 static void
 PaintBars(void)
 {
@@ -1407,6 +1869,9 @@ PaintBars(void)
     }
 }
 
+/* Gesamte digitale Ansicht neu zeichnen: Hintergrund,
+ * LCD-Anzeige, Schlagfeld mit allen Spalten, Fortschritts-
+ * balken und unten Laufzeit und Taktzaehler mit Beschriftung. */
 static void
 PaintDigital(void)
 {
@@ -1429,6 +1894,8 @@ PaintDigital(void)
     PaintBars();
 }
 
+/* Die gerade gewaehlte Ansicht komplett zeichnen. Setzt
+ * voraus, dass curGs gueltig und verschoben ist. */
 static void
 PaintAll(void)
 {
@@ -1436,6 +1903,13 @@ PaintAll(void)
     else PaintDigital();
 }
 
+/* Zeichenkontext fuer Aenderungen ausserhalb des normalen
+ * Neuzeichnens besorgen (Timer, Maus, Tempo-Wechsel): Die
+ * Ansichtsklasse erzeugt per MSG_VIS_VUP_CREATE_GSTATE einen
+ * GState fuer das Feld; die Verschiebung um orgX/orgY macht
+ * die Koordinaten feldbezogen wie in MSG_VIS_DRAW. Liefert
+ * FALSE, wenn kein GState zu bekommen ist - dann wird eben
+ * nicht gezeichnet. Jeder Aufruf braucht ein EndDirect(). */
 /* Direkt zeichnen (ausserhalb von MSG_VIS_DRAW) */
 static Boolean
 BeginDirect(void)
@@ -1446,6 +1920,7 @@ BeginDirect(void)
     return TRUE;
 }
 
+/* Den mit BeginDirect() geholten GState wieder zerstoeren. */
 static void
 EndDirect(void)
 {
@@ -1453,6 +1928,7 @@ EndDirect(void)
     curGs = NullHandle;
 }
 
+/* Feld sofort komplett neu zeichnen, wenn moeglich. */
 static void
 RedrawFull(void)
 {
@@ -1468,6 +1944,12 @@ RedrawFull(void)
  *              Ablauf
  ***********************************************************************/
 
+/* Klick fuer die gerade faellige Unterteilung bestellen: Auf
+ * dem Schlag gilt dessen Betonungsstufe, dazwischen der leise
+ * Unterteilungs-Klick. Stumme Schlaege bestellen nichts.
+ * @send geht asynchron an den Prozess-Thread, der UI-Thread
+ * wartet also nicht auf die Soundkarte. rate (Tempo mal
+ * Unterteilung) braucht PlayLevel() fuer die Klanglaenge. */
 /* Klang fuer die aktuelle Unterteilung beim Prozess bestellen */
 static void
 FireClick(void)
@@ -1478,6 +1960,11 @@ FireClick(void)
     }
 }
 
+/* Naechsten Timer-Tick in 1/60 Sekunde bestellen, falls nicht
+ * schon einer unterwegs ist. Der Timer ist ein Einmal-Timer
+ * (TIMER_EVENT_ONE_SHOT) an das Metronomfeld; MSG_METRO_ANIM
+ * bestellt am Ende den naechsten. sTimer und sTimerId dienen
+ * zum Anhalten beim Programmende. */
 static void
 ArmTimer(void)
 {
@@ -1488,6 +1975,10 @@ ArmTimer(void)
     }
 }
 
+/* Beschriftung des Start/Stopp-Knopfs an sRun anpassen. Die
+ * Texte kommen aus StringsUI, damit sie uebersetzbar bleiben;
+ * VUM_DELAYED_VIA_UI_QUEUE stellt die Aenderung in die
+ * UI-Warteschlange statt sofort umzubauen. */
 static void
 SetStartMoniker(void)
 {
@@ -1499,6 +1990,11 @@ SetStartMoniker(void)
                                                 VUM_DELAYED_VIA_UI_QUEUE);
 }
 
+/* Metronom starten: Zaehler auf Anfang (erster Schlag ist die
+ * Eins mit Glocke), Pendel an den linken Anschlag, Lampe an,
+ * Soundkarte einschalten lassen, ersten Klick sofort spielen,
+ * Knopf umbeschriften, alles neu zeichnen und den Timer
+ * starten. sStart und sLast beginnen mit derselben Zeit. */
 static void
 StartMetro(void)
 {
@@ -1518,6 +2014,11 @@ StartMetro(void)
     ArmTimer();
 }
 
+/* Metronom anhalten: Pendel zurueck an den Anschlag, Lampe
+ * aus, Klang abschalten, Knopf umbeschriften und neu
+ * zeichnen. Ein noch ausstehender Timer laeuft ins Leere,
+ * weil MSG_METRO_ANIM bei sRun = FALSE nichts tut und keinen
+ * neuen Timer bestellt. */
 static void
 StopMetro(void)
 {
@@ -1529,6 +2030,14 @@ StopMetro(void)
     RedrawFull();
 }
 
+/* Tempo auf t setzen (begrenzt auf 30..250). Gleiches Tempo
+ * tut nichts. updateValue traegt den Wert zusaetzlich ins
+ * Tempo-Feld ein (bei Tasten, Tippen und Skala; nicht, wenn
+ * die Aenderung aus dem Feld selbst kam). Gezeichnet wird nur
+ * der betroffene Teil: analog Bezeichnung und Gehaeuse
+ * (Laufgewicht), digital die LCD-Anzeige. Der Rest-Akku-
+ * mulator bleibt stehen, das neue Tempo wirkt ab sofort auf
+ * die weitere Zaehlung. */
 static void
 SetTempo(word t, Boolean updateValue)
 {
@@ -1549,6 +2058,14 @@ SetTempo(word t, Boolean updateValue)
     }
 }
 
+/* Tempo vorklopfen: Tipp-Zeiten (Timer-Ticks) sammeln und aus
+ * dem Abstand das Tempo rechnen. Nach 2,5 Sekunden Pause
+ * (150 Ticks) beginnt eine neue Reihe. Gehalten werden die
+ * letzten fuenf Tipps, aeltere fallen vorne heraus. Tempo =
+ * 3600 mal Intervalle durch Spanne in Ticks: Die Spanne in
+ * Sekunden ist span/60, Intervalle je Sekunde mal 60 ergibt
+ * Schlaege je Minute; + span/2 rundet. SetTempo begrenzt auf
+ * den erlaubten Bereich. */
 static void
 Tap(void)
 {
@@ -1567,17 +2084,28 @@ Tap(void)
     }
 }
 
+/* Hilfe-Kontexte je Ansicht, Index ist sView; F1 oeffnet die
+ * passende Seite der Hilfedatei. */
 static const char * const helpCtx[2] = { "Analog", "Digital" };
 
 /***********************************************************************
  *              Metronomfeld
  ***********************************************************************/
 
+/* Groesse des Felds: immer die feste Zeichenflaeche,
+ * unabhaengig vom Fenster. Rueckgabe als gepacktes
+ * Breite/Hoehe-Wort. */
 @method MMetroClass, MSG_VIS_RECALC_SIZE
 {
     return MAKE_SIZE_DWORD(CANVAS_W, CANVAS_H);
 }
 
+/* Normales Neuzeichnen durch GEOS (Fenster wird sichtbar,
+ * verdeckte Teile kommen wieder): Ursprung aus den
+ * Feldgrenzen merken, den mitgelieferten GState sichern,
+ * um den Ursprung verschieben, Ansicht malen und den
+ * GState wiederherstellen. orgX/orgY bleiben fuer
+ * BeginDirect() stehen. */
 @method MMetroClass, MSG_VIS_DRAW
 {
     orgX = pself->VI_bounds.R_left;
@@ -1590,18 +2118,26 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     curGs = NullHandle;
 }
 
+/* Ansicht-Menue: neue Ansicht uebernehmen und komplett neu
+ * zeichnen. Der Lauf geht dabei unveraendert weiter. */
 @method MMetroClass, MSG_METRO_SET_VIEW
 {
     sView = (byte) selection;
     RedrawFull();
 }
 
+/* Farb-Menue: Echtfarben oder 16 Farben, dann neu zeichnen.
+ * Gespeichert wird die Wahl beim Beenden (Farben in der INI). */
 @method MMetroClass, MSG_METRO_SET_COLORS
 {
     sRgb = (selection == COL_RGB);
     RedrawFull();
 }
 
+/* Takt-Liste: Zaehler und Nenner aus der gepackten Kennung
+ * holen (unten Zaehler, oben Nenner), Betonungen auf den
+ * Standard der neuen Taktart zuruecksetzen und einen
+ * Schlagzeiger ausserhalb des Takts auf die Eins holen. */
 @method MMetroClass, MSG_METRO_SET_METER
 {
     sNum = (byte) (selection & 0xff);
@@ -1612,6 +2148,10 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     RedrawFull();
 }
 
+/* Unterteilungs-Liste: neue Teilung uebernehmen und
+ * Unterteilungs-Zeiger samt Rest-Akkumulator auf Anfang,
+ * damit der naechste Klick wieder auf einem Schlag liegt.
+ * Ungueltige Werte fallen auf Viertel zurueck. */
 @method MMetroClass, MSG_METRO_SET_SUB
 {
     sSub = (byte) selection;
@@ -1621,22 +2161,37 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     RedrawFull();
 }
 
+/* Tempo-Feld: value ist ein WWFixed-Wert, das obere Wort ist
+ * der ganzzahlige Teil. updateValue = FALSE, weil das Feld
+ * den Wert schon zeigt. */
 @method MMetroClass, MSG_METRO_SET_TEMPO
 {
     SetTempo((word) (value >> 16), FALSE);
 }
 
+/* Start/Stopp-Knopf: je nach Laufzustand starten oder
+ * anhalten. */
 @method MMetroClass, MSG_METRO_TOGGLE
 {
     if (sRun) StopMetro();
     else StartMetro();
 }
 
+/* Tippen-Knopf: ein vorgeklopfter Schlag, siehe Tap(). */
 @method MMetroClass, MSG_METRO_TAP
 {
     Tap();
 }
 
+/* Herz des Ablaufs, alle 1/60 Sekunde per Timer: vergangene
+ * Zeit in den Rest-Akkumulator einrechnen, bei faelliger
+ * Unterteilung klicken und den Schlag weiterzaehlen, dann
+ * Pendel bzw. digitale Anzeige nachziehen und den naechsten
+ * Timer bestellen. Die Rechnung: Je Tick kommen
+ * dt * Tempo * Unterteilung Einheiten dazu; 3600 Einheiten
+ * sind eine Unterteilung, denn in einer Minute (3600 Ticks)
+ * muessen Tempo * Unterteilung Klicks fallen. Der Rest bleibt
+ * im Akkumulator, daher kein Weglaufen des Tempos. */
 /* Ein Tick (1/60 s): Zeit nachfuehren, klicken, Bild nachziehen */
 @method MMetroClass, MSG_METRO_ANIM
 {
@@ -1650,12 +2205,22 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     sTimerPending = FALSE;
     if (!sRun) return;
 
+    /* Vergangene Ticks seit dem letzten Mal. Mehr als 30
+     * (eine halbe Sekunde, z. B. nach einer Pause oder
+     * blockierter Oberflaeche) werden nicht nachgeholt,
+     * sonst kaemen Klicks im Stapel. */
     now = TimerGetCount();
     dt = now - sLast;
     sLast = now;
     if (dt > 30) dt = 30;                       /* nach einer Pause nicht nachholen */
     sAcc += dt * sTempo * sSub;
     prevBeat = sBeat;
+    /* Unterteilung faellig: Rest behalten; falls selbst nach
+     * dem Abziehen noch eine ganze Unterteilung uebrig ist
+     * (sehr langes dt bei hohem Tempo), wird der Ueberschuss
+     * verworfen statt mehrere Klicks auf einmal zu spielen.
+     * Am Schlagende geht es zum naechsten Schlag bzw. Takt,
+     * die Lampe geht an, und der Klick wird bestellt. */
     if (sAcc >= 3600) {
         sAcc -= 3600;
         if (sAcc >= 3600) sAcc %= 3600;
@@ -1671,8 +2236,18 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
         }
         FireClick();
     }
+    /* Leuchtzeit der Lampe herunterzaehlen, ausser sie wurde
+     * in diesem Tick gerade erst eingeschaltet. */
     if (!beatChanged && sLamp > 0) sLamp -= (sword) dt;
 
+    /* Pendelwinkel aus der Lage im Schlag: frac ist die Lage
+     * in 1/256 Schlag, hdx daraus der Winkel 0..359 halbe
+     * Grad (0..180 Grad) fuer den Cosinus. Der Cosinus kommt
+     * aus der Sinustabelle, in der zweiten Haelfte mit
+     * umgekehrtem Vorzeichen. Mal Ausschlag AMP_HD durch 1024
+     * ergibt den Winkel in halben Grad; bei ungerader
+     * Schlagzahl wird er gespiegelt, damit das Pendel bei
+     * jedem Schlag die Seite wechselt. */
     /* Pendel: A * cos(pi * Lage im Schlag), Seite wechselt je Schlag */
     frac = (((dword) sSubIdx * 3600 + sAcc) * 256) / ((dword) 3600 * sSub);
     hdx = frac * 360 / 256;                     /* 0..359 halbe Grad = 0..180 Grad */
@@ -1682,6 +2257,12 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     if (sBeatTotal & 1) ang = -ang;
     sAngle = (sword) ang;
 
+    /* Nur Geaendertes neu zeichnen: analog das Pendel in
+     * seinem Rahmen plus bei Schlagwechsel Nummer und Lampe;
+     * die Lampe wird einmal ausgeschaltet, wenn ihre Zeit um
+     * ist (sLamp = -100 als Merker). Digital die alte und die
+     * neue Schlagspalte, bei Taktwechsel den Zaehler und
+     * Balken bzw. Laufzeit nur bei sichtbarer Aenderung. */
     if (BeginDirect()) {
         if (sView == VIEW_ANALOG) {
             if (sAngle != sDrawnAngle) MovePendulum();
@@ -1707,6 +2288,13 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     ArmTimer();
 }
 
+/* Taste vom Inhalt: Leertaste/Enter Start/Stopp, + und -
+ * sowie Pfeile Tempo um 1, Bild auf/ab um 10, T Tippen,
+ * F1 Hilfe zur aktuellen Ansicht. Steuerzeichen (oberes Byte
+ * CS_CONTROL) sind die Sondertasten wie Pfeile und F1,
+ * normale Zeichen stehen im unteren Byte. Nicht benutzte
+ * Tasten gehen an die Oberflaeche weiter (MSG_META_FUP_KBD_CHAR),
+ * damit z. B. Menue-Kuerzel weiter wirken. */
 @method MMetroClass, MSG_METRO_KEY
 {
     byte    lo = (byte) character;
@@ -1752,9 +2340,20 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
             return;
         }
     }
+    /* Unbekannte Taste: nach oben weiterreichen. */
     @send MContent::MSG_META_FUP_KBD_CHAR(character, flags, state);
 }
 
+/* Mausklick ins Feld. Die Koordinaten werden feldbezogen
+ * gemacht, der Klick als verarbeitet gemeldet und der
+ * Tastaturfokus geholt, damit danach die Tasten wirken.
+ * Analog: Klick auf die Lampe startet/stoppt, Klick in den
+ * Skalenbereich stellt das Laufgewicht und damit das Tempo
+ * (nur 40..208, siehe TempoOfY). Digital: Klick in eine
+ * Zelle des Schlagfelds stellt die Betonung dieses Schlags;
+ * ein Klick auf die schon aktive Stufe senkt sie um eins
+ * (bis stumm), sonst gilt die angeklickte Stufe. Danach wird
+ * nur die betroffene Spalte neu gezeichnet. */
 @method MMetroClass, MSG_META_START_SELECT
 {
     sword x = (sword) xPosition - pself->VI_bounds.R_left;
@@ -1769,6 +2368,8 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     @send MView::MSG_META_GRAB_FOCUS_EXCL();
 
     if (sView == VIEW_ANALOG) {
+        /* Abstand zur Lampe: Kreis-Test mit etwas Zugabe
+         * (LAMP_R + 5), damit die Lampe leicht zu treffen ist. */
         dx = (sdword) (x - LAMP_X);
         dy = (sdword) (y - LAMP_Y);
         if (dx * dx + dy * dy <= (LAMP_R + 5) * (LAMP_R + 5)) {
@@ -1780,6 +2381,9 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
         }
         return;
     }
+    /* Zelle unter dem Klick suchen; Reihe 0 ist die Glocke
+     * (Stufe 3), Reihe 2 leise (Stufe 1). Klicks daneben
+     * tun ausser dem Fokuswechsel nichts. */
     /* Digital: Klick ins Schlagfeld stellt die Betonung */
     for (col = 0; col < sNum; col++) {
         for (row = 0; row < 3; row++) {
