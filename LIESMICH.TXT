@@ -1,4 +1,4 @@
-METRONOM 1.0 FšR FREEGEOS
+METRONOM 1.1 FšR FREEGEOS
 =========================
 
 Metronom mit Klack-Ger„uschen und Glocke auf der Eins. Zwei Ansichten:
