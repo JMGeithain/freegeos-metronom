@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Metronom 1.0 fuer FreeGEOS
+ *  PROJEKT:   Metronom 1.1 fuer FreeGEOS
  *  DATEI:     metronom.goc
  *
  *  Metronom mit Klack-Geraeuschen und Glocke. Zwei Ansichten:
@@ -17,6 +17,14 @@
  *  Gezaehlt wird mit TimerGetCount() (60 Ticks je Sekunde) und einem
  *  Rest-Akkumulator: kein Weglaufen des Tempos, auch wenn ein Bild
  *  einmal laenger braucht.
+ *
+ *  Das Pendel wird doppelt gepuffert: MovePendulum() zeichnet den
+ *  Gehaeuse-Koerper erst in eine HugeBitmap im Speicher und gibt
+ *  sie dann am Stueck auf den Bildschirm, damit die Zwischen-
+ *  staende (Holz, Fenster, Skala, Stab) nicht flackern.
+ *  Neu in 1.1: genau diese Doppelpufferung. Version 1.0
+ *  zeichnete jeden Pendelschritt direkt auf den Bildschirm;
+ *  dort flackerte es, wo der Stab hin- und hergeht.
  *
  *  SPDX-License-Identifier: Apache-2.0
  *  2026 (c) Johannes Moeller, Syhra
@@ -45,6 +53,8 @@
  * (PCM-Klaenge), micon.goh und mlogo.goh (Symbole). */
 @include <stdapp.goh>
 @include <Objects/helpCC.goh>
+/* clipbrd.goh: ClipboardGetClipboardFile() fuer die Pendel-Bitmap */
+@include <Objects/clipbrd.goh>
 #include <timer.h>
 #include <string.h>
 #include <input.h>
@@ -115,6 +125,16 @@
 #define LAMP_Y      287
 #define LAMP_R      11
 #define LAMP_TICKS  9
+
+/* Rechteck des Gehaeuse-Koerpers (PaintBody) und damit Groesse
+ * der Doppelpuffer-Bitmap: Das Trapez reicht unten von CX-100
+ * bis CX+100 und von y 58 bis y 262, jeweils einschliesslich,
+ * daher 201 x 205 Punkte. Nur dieser Ausschnitt wird gepuffert,
+ * nicht die ganze Zeichenflaeche. */
+#define BODY_L      (CX - 100)
+#define BODY_T      58
+#define BODY_W      201
+#define BODY_H      205
 
 /* Geometrie der digitalen Ansicht: Schlagfeld (eine Spalte je
  * Schlag, drei Reihen fuer die Betonungsstufen) und der
@@ -345,7 +365,7 @@
 /* Die festen Zeilen des Info-Dialogs als reine Text-/Bild-
  * Elemente (Glyphs) ohne eigene Bedienung. */
 @object GenGlyphClass MAboutLine1 = { GI_visMoniker = "Metronom"; }
-@object GenGlyphClass MAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass MAboutLine2 = { GI_visMoniker = "Version 1.1"; }
 @object GenGlyphClass MAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
 @object GenGlyphClass MAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass MAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
@@ -675,6 +695,23 @@ static word    tapCnt;
  * curGs und die Verschiebung um orgX/orgY. */
 static GStateHandle curGs;
 static sword   orgX, orgY;
+
+/* Doppelpuffer fuer das Pendel (nur UI-Thread): sBufBlock ist
+ * die HugeBitmap in der Clipboard-VM-Datei, sBufGs ihr
+ * Zeichenkontext, in den PaintBody() statt auf den Bildschirm
+ * zeichnet. sBufRgb merkt, fuer welche Farbtiefe die Bitmap
+ * angelegt wurde (0 = 16 Farben, 1 = Echtfarben); passt sie
+ * nicht mehr zu sRgb, wird sie neu angelegt. NullHandle bei
+ * sBufBlock/sBufGs heisst "kein Puffer" - dann zeichnet
+ * MovePendulum() wie frueher direkt. Angelegt wird der Puffer
+ * erst beim ersten Pendelschritt (EnsurePendulumBuffer),
+ * freigegeben beim Schliessen (FreePendulumBuffer, weiter
+ * unten im DrawCode-Segment, daher die Vorab-Deklaration fuer
+ * das Programmende im Prozess). */
+static VMBlockHandle sBufBlock;
+static GStateHandle  sBufGs;
+static byte          sBufRgb;
+static void FreePendulumBuffer(void);
 
 /* Klang-Hardware, nur vom Prozess-Thread benutzt: hStream ist
  * der Sample-Kanal der Soundkarte (NullHandle ohne passende
@@ -1054,9 +1091,12 @@ WriteSettings(void)
 }
 
 /* Programmende: Lauf anhalten, einen noch ausstehenden Timer
- * stoppen, Klang-Hardware freigeben, Einstellungen speichern
- * und die Texte wieder freigeben. Die Rueckgabe der
- * Oberklasse entscheidet ueber das Schliessen. */
+ * stoppen, Klang-Hardware und Pendel-Puffer freigeben,
+ * Einstellungen speichern und die Texte wieder freigeben.
+ * Die Rueckgabe der Oberklasse entscheidet ueber das
+ * Schliessen. Der Puffer ist meist schon per MSG_VIS_CLOSE
+ * des Metronomfelds frei; FreePendulumBuffer() vertraegt
+ * den doppelten Aufruf. */
 @method MProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
 {
     sRun = FALSE;
@@ -1065,6 +1105,7 @@ WriteSettings(void)
         sTimerPending = FALSE;
     }
     SoundExit();
+    FreePendulumBuffer();
     WriteSettings();
     MemUnlock(OptrToHandle(@StrStart));
     return @callsuper();
@@ -1507,10 +1548,11 @@ PaintScale(void)
 }
 
 /* Gehaeuse-Koerper mit Tempo-Schild, dunklem Fenster, Skala
- * und Pendel. Wird bei jedem Pendelschritt neu gezeichnet
- * (MovePendulum begrenzt das auf den Pendel-Rahmen), deshalb
- * ohne Dach und Sockel. Merkt sich in sDrawnAngle die
- * gezeichnete Pendelstellung. */
+ * und Pendel. Wird bei jedem Pendelschritt neu gezeichnet,
+ * deshalb ohne Dach und Sockel. Gezeichnet wird in curGs -
+ * das ist beim Pendelschritt die Puffer-Bitmap (siehe
+ * MovePendulum), beim vollen Neuzeichnen der Bildschirm.
+ * Merkt sich in sDrawnAngle die gezeichnete Pendelstellung. */
 /* Gehaeuse ohne Spitze und Sockel: wird bei jedem Pendelschritt
  * neu gezeichnet */
 static void
@@ -1548,60 +1590,106 @@ PaintBody(void)
     sDrawnAngle = sAngle;
 }
 
-/* Umschliessendes Rechteck des Pendels bei Winkel hd, in
- * *l/*t/*r/*b. Beruecksichtigt Stangenspitze, Drehpunkt und
- * das Laufgewicht mit 16 Punkten Rand, plus etwas Zugabe fuer
- * Linienbreite und Umriss. MovePendulum() nutzt es, um nur
- * den noetigen Ausschnitt neu zu zeichnen. */
-/* Rahmen um das Pendel (Stange und Laufgewicht) bei Winkel hd */
+/* Pendel-Puffer freigeben: GrDestroyBitmap mit BMD_KILL_DATA
+ * loescht Zeichenkontext und Bitmap-Daten in der Clipboard-
+ * VM-Datei. Die Handles werden auf NullHandle gesetzt, damit
+ * ein zweiter Aufruf (MSG_VIS_CLOSE und danach Programmende)
+ * nichts doppelt freigibt und EnsurePendulumBuffer() den
+ * Puffer spaeter wieder neu anlegen kann. */
 static void
-PendBox(sword hd, sword *l, sword *t, sword *r, sword *b)
+FreePendulumBuffer(void)
 {
-    sword s = SinHd(hd), c = CosHd(hd);
-    sword tx = CX + (sword) (((sdword) ROD_LEN * s) / 1024);
-    sword ty = PIV_Y - (sword) (((sdword) ROD_LEN * c) / 1024);
-    sword d = PIV_Y - YOfTempo(sTempo);
-    sword gx = CX + (sword) (((sdword) d * s) / 1024);
-    sword gy = PIV_Y - (sword) (((sdword) d * c) / 1024);
-
-    *l = (tx < CX ? tx : CX);
-    *r = (tx > CX ? tx : CX);
-    if (gx - 16 < *l) *l = gx - 16;
-    if (gx + 16 > *r) *r = gx + 16;
-    *t = (ty < gy - 16 ? ty : gy - 16);
-    *b = PIV_Y + 5;
-    *l -= 4; *r += 5; *t -= 4;
+    if (sBufGs) {
+        GrDestroyBitmap(sBufGs, BMD_KILL_DATA);
+    }
+    sBufGs = NullHandle;
+    sBufBlock = NullHandle;
 }
 
-/* Pendel auf sAngle bringen, ohne das ganze Bild neu zu
- * malen: Die Rahmen um alte und neue Stellung werden
- * vereinigt und als Clip-Rechteck gesetzt, dann zeichnet
- * PaintBody() nur darin. So flackert nichts ausserhalb.
- * GrSaveState/GrRestoreState sichern den Zeichenkontext,
- * damit das Clip-Rechteck nicht stehen bleibt. War noch
- * nichts gezeichnet (sDrawnAngle = 0x7fff), wird der ganze
- * Koerper gemalt. */
-/* Pendel bewegen: nur den Rahmen um altes und neues Pendel neu zeichnen
- * (kein Flackern des ganzen Gehaeuses) */
+/* Pendel-Puffer bereitstellen, TRUE bei Erfolg. Die Bitmap
+ * wird nur einmal angelegt und bei jedem Pendelschritt
+ * wiederverwendet - neu erzeugen pro Tick waere viel zu
+ * langsam. Sie liegt in der Clipboard-VM-Datei, der
+ * ueblichen Ablage fuer solche Arbeits-Bitmapen (so macht es
+ * auch die Bargraf-Klasse der DirList-Bibliothek).
+ * Das Format folgt der gewaehlten Farbtiefe: BMF_4BIT bei
+ * 16 Farben, BMF_24BIT mit BMT_COMPLEX bei Echtfarben -
+ * sonst wuerden die Echtfarben schon im Puffer auf
+ * 16 Farben zusammenfallen. Nach einem Farbwechsel passt
+ * sBufRgb nicht mehr zu sRgb, dann wird der alte Puffer
+ * freigegeben und im neuen Format angelegt.
+ * Die 0 bei GrCreateBitmap ist das Exposure-Objekt: keines,
+ * weil wir die Bitmap bei jedem Pendelschritt ohnehin komplett
+ * neu malen - GEOS muss niemanden benachrichtigen, wenn ihr
+ * Inhalt einmal nicht mehr stimmt. Zurueck kommen der
+ * VM-Block (sBufBlock, fuer GrDrawHugeBitmap) und der
+ * Zeichenkontext (sBufGs, fuer PaintBody).
+ * Liefert GrCreateBitmap keinen Block oder keinen
+ * Zeichenkontext (Speicher knapp), bleibt es bei
+ * NullHandle und FALSE; MovePendulum() zeichnet dann wie
+ * frueher direkt auf den Bildschirm. */
+static Boolean
+EnsurePendulumBuffer(void)
+{
+    if (sBufBlock && sBufGs && sBufRgb == sRgb) return TRUE;
+    FreePendulumBuffer();
+    sBufBlock = GrCreateBitmap(sRgb ? (BMF_24BIT | BMT_COMPLEX) : BMF_4BIT,
+                               BODY_W, BODY_H,
+                               ClipboardGetClipboardFile(), 0, &sBufGs);
+    if (!sBufBlock || !sBufGs) {
+        FreePendulumBuffer();
+        return FALSE;
+    }
+    sBufRgb = sRgb;
+    return TRUE;
+}
+
+/* Pendel auf sAngle bringen, doppelt gepuffert: PaintBody()
+ * zeichnet den Gehaeuse-Koerper erst in die Puffer-Bitmap,
+ * danach gibt ein einziges GrDrawHugeBitmap() das fertige
+ * Bild am Stueck auf den Bildschirm. So sind die
+ * Zwischenstaende (Holzflaeche, dunkles Fenster, Skala,
+ * Stab zuletzt) nicht mehr sichtbar - genau die haben
+ * vorher geflackert, obwohl nur der Rahmen um das Pendel
+ * neu gezeichnet wurde.
+ * Dazu wird curGs kurz auf den Bitmap-Kontext getauscht;
+ * die Verschiebung um -BODY_L/-BODY_T macht aus den
+ * feldbezogenen Koordinaten von PaintBody() Bitmap-
+ * Koordinaten mit Ursprung links oben. Vorher wird die
+ * ganze Bitmap mit der Hintergrundfarbe gefuellt, weil das
+ * Trapez des Koerpers die Ecken des Rechtecks frei laesst
+ * und dort sonst alter Bitmap-Inhalt auf den Schirm kaeme.
+ * GrSaveState/GrRestoreState nehmen die Verschiebung
+ * danach wieder zurueck, damit der naechste Pendelschritt
+ * vom selben Ausgangszustand startet.
+ * PaintBody() merkt sich dabei wie immer sDrawnAngle, auch
+ * wenn es in die Bitmap malt; MSG_METRO_ANIM vergleicht damit,
+ * ob sich der Winkel ueberhaupt geaendert hat.
+ * Ohne Puffer (Anlegen fehlgeschlagen) wird direkt auf den
+ * Bildschirm gezeichnet wie frueher. curGs ist beim Aufruf
+ * der Bildschirm-Kontext aus BeginDirect(), schon um
+ * orgX/orgY verschoben; die Ausgabe-Koordinaten sind daher
+ * feldbezogen wie ueberall sonst. */
+/* Pendel bewegen: Koerper in die Bitmap malen, dann am Stueck ausgeben */
 static void
 MovePendulum(void)
 {
-    sword l1, t1, r1, b1, l2, t2, r2, b2;
+    GStateHandle screenGs = curGs;
 
-    if (sDrawnAngle == 0x7fff) {
+    if (!EnsurePendulumBuffer()) {
         PaintBody();
         return;
     }
-    PendBox(sDrawnAngle, &l1, &t1, &r1, &b1);
-    PendBox(sAngle, &l2, &t2, &r2, &b2);
-    if (l2 < l1) l1 = l2;
-    if (t2 < t1) t1 = t2;
-    if (r2 > r1) r1 = r2;
-    if (b2 > b1) b1 = b2;
-    GrSaveState(curGs);
-    GrSetClipRect(curGs, PCT_REPLACE, l1, t1, r1, b1);
+    GrSaveState(sBufGs);
+    GrApplyTranslation(sBufGs, MakeWWFixed(-BODY_L), MakeWWFixed(-BODY_T));
+    curGs = sBufGs;
+    GArea(CL_BG);
+    GrFillRect(curGs, BODY_L, BODY_T, BODY_L + BODY_W, BODY_T + BODY_H);
     PaintBody();
-    GrRestoreState(curGs);
+    curGs = screenGs;
+    GrRestoreState(sBufGs);
+    GrDrawHugeBitmap(screenGs, BODY_L, BODY_T,
+                     ClipboardGetClipboardFile(), sBufBlock);
 }
 
 /* Gesamte analoge Ansicht neu zeichnen: Hintergrund,
@@ -2118,6 +2206,20 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     curGs = NullHandle;
 }
 
+/* Feld wird geschlossen (Fenster zu oder Programmende):
+ * Pendel-Puffer freigeben, damit die Bitmap nicht in der
+ * Clipboard-VM-Datei liegen bleibt. Das laeuft hier im
+ * UI-Thread, also im selben Thread wie das Zeichnen.
+ * Wird das Feld danach wieder geoeffnet, legt
+ * MovePendulum() den Puffer beim naechsten Pendelschritt
+ * neu an. Erst die Oberklasse schliessen lassen, dann
+ * freigeben - wie bei der Bargraf-Klasse. */
+@method MMetroClass, MSG_VIS_CLOSE
+{
+    @callsuper();
+    FreePendulumBuffer();
+}
+
 /* Ansicht-Menue: neue Ansicht uebernehmen und komplett neu
  * zeichnen. Der Lauf geht dabei unveraendert weiter. */
 @method MMetroClass, MSG_METRO_SET_VIEW
@@ -2127,7 +2229,10 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
 }
 
 /* Farb-Menue: Echtfarben oder 16 Farben, dann neu zeichnen.
- * Gespeichert wird die Wahl beim Beenden (Farben in der INI). */
+ * Gespeichert wird die Wahl beim Beenden (Farben in der INI).
+ * Der Pendel-Puffer wird hier nicht angefasst;
+ * EnsurePendulumBuffer() erkennt die neue Farbtiefe beim
+ * naechsten Pendelschritt und legt ihn passend neu an. */
 @method MMetroClass, MSG_METRO_SET_COLORS
 {
     sRgb = (selection == COL_RGB);
@@ -2257,8 +2362,9 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     if (sBeatTotal & 1) ang = -ang;
     sAngle = (sword) ang;
 
-    /* Nur Geaendertes neu zeichnen: analog das Pendel in
-     * seinem Rahmen plus bei Schlagwechsel Nummer und Lampe;
+    /* Nur Geaendertes neu zeichnen: analog das Pendel
+     * (doppelt gepuffert, siehe MovePendulum) plus bei
+     * Schlagwechsel Nummer und Lampe;
      * die Lampe wird einmal ausgeschaltet, wenn ihre Zeit um
      * ist (sLamp = -100 als Merker). Digital die alte und die
      * neue Schlagspalte, bei Taktwechsel den Zaehler und

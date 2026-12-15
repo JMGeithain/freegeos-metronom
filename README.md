@@ -1,4 +1,4 @@
-# Metronom für FreeGEOS
+# Metronom 1.1 für FreeGEOS
 
 Metronom für FreeGEOS (PC/GEOS 2.x und neuer) mit echten Klack-Geräuschen
 und einer Glocke auf der Eins – umschaltbar zwischen einem **analogen
@@ -10,6 +10,11 @@ statt komplett schwarzem Hintergrund).
 ![Analog](bilder/analog.png) ![Digital](bilder/digital.png)
 
 *(Bildschirmfotos aus FreeGEOS, VGA 16 Farben)*
+
+**Neu in 1.1:** Das Pendel der analogen Ansicht wird doppelt gepuffert
+(HugeBitmap, siehe Technik). In 1.0 flackerte es dort, wo der Stab hin-
+und hergeht; mit der Doppelpufferung ist das weg – auf dem Zielsystem
+bestätigt.
 
 ## Installation
 
@@ -65,6 +70,13 @@ da (GEOS.INI, Abschnitt `[Metronom]`).
 - **Pendel:** A · cos(π · Lage im Schlag), Ausschlag 16°, Sinustabelle in
   halben Grad (`mdata.goh`). Gezeichnet wird mit GEOS-Funktionen
   (`GrFillPolygon`, `GrDrawLine` mit Linienbreite, `GrFillEllipse`).
+  Damit es nicht flackert, ist der Gehäuse-Körper doppelt gepuffert:
+  Er wird erst in eine bleibende HugeBitmap (201 × 205 Punkte, in der
+  Clipboard-VM-Datei) gezeichnet und dann mit einem einzigen
+  `GrDrawHugeBitmap()` am Stück auf den Bildschirm gegeben. Die Bitmap
+  folgt der Farbtiefe (`BMF_4BIT` bei 16 Farben, `BMF_24BIT` bei
+  Echtfarben) und wird beim Schließen freigegeben; schlägt das Anlegen
+  fehl, wird wie früher direkt gezeichnet.
 - Bei 16 Farben (z. B. VGA) wird gleich „16 Farben“ gewählt.
 - „Info über Metronom“ im Menü Datei mit Möllerjaner-Logo, wie beim
   Rechner. Die Hilfe ist eine eigene FreeGEOS-Hilfe „Metronom Hilfe“,
@@ -79,9 +91,16 @@ da (GEOS.INI, Abschnitt `[Metronom]`).
 ## Getestet
 
 Im echten FreeGEOS (CI-latest, Dez. 2026) in DOSBox mit Sound Blaster 16
-und VGA 640 × 480: beide Ansichten, Pendel ohne Flackern (es wird nur der
-Rahmen um das Pendel neu gezeichnet), Klicks im Abstand von 0,6 s und
+und VGA 640 × 480: beide Ansichten, Klicks im Abstand von 0,6 s und
 Glocke alle 2,4 s bei 100 BPM im 4/4-Takt (Tonaufnahme ausgewertet).
+
+Die Doppelpufferung des Pendels (HugeBitmap, siehe Technik) wurde am
+15.12.2026 in FreeGEOS unter Basebox geprüft, mit beiden Versionen
+(`metronom.geo` und `metronomec.geo`): Pendel in mehreren Stellungen
+sauber gezeichnet, Farbwechsel 16 Farben ↔ Echtfarben während des Laufs,
+Tempoänderung, Digital-Ansicht, Start/Stopp, Schließen und Wiederöffnen
+ohne Absturz oder Bildartefakte. Der Retest auf dem Zielsystem am
+15.12.2026 hat bestätigt: Da flackert nichts mehr.
 
 ## Bauen
 

@@ -156,6 +156,47 @@ int main(void)
         MMetroClass_MSG_METRO_TOGGLE();
     }
 
+    /* --- Doppelpuffer: einmal anlegen, je Schritt ausgeben ---
+     * Die Zaehler in mock.h laufen ueber den ganzen Test mit,
+     * deshalb werden vor jedem Abschnitt die Staende gemerkt
+     * (created/blitted) und nur die Differenz geprueft. So
+     * faellt auf, wenn die Bitmap pro Tick neu angelegt wuerde
+     * (Differenz > 1) oder gar nicht ausgegeben wuerde. */
+    {
+        int created, blitted;
+        sView = VIEW_ANALOG;
+        sRgb = 1;
+        MMetroClass_MSG_VIS_CLOSE();          /* Puffer aus dem Lauf davor frei */
+        CHECK(sBufBlock == 0 && sBufGs == 0, "Puffer freigegeben");
+        created = bufCreateCount; blitted = bufBlitCount;
+        MMetroClass_MSG_METRO_TOGGLE();
+        run_ticks(120);
+        MMetroClass_MSG_METRO_TOGGLE();
+        printf("Puffer: %d Anlage(n), %d Ausgaben in 120 Ticks\n",
+               bufCreateCount - created, bufBlitCount - blitted);
+        CHECK(bufCreateCount - created == 1, "Bitmap nur einmal angelegt");
+        CHECK(bufBlitCount - blitted > 10, "Bitmap je Pendelschritt ausgegeben");
+        CHECK(bufLastFormat == (BMF_24BIT | BMT_COMPLEX), "Echtfarben-Format %d", bufLastFormat);
+        /* Farbwechsel: naechster Pendelschritt legt neu an */
+        sRgb = 0;
+        created = bufCreateCount;
+        MMetroClass_MSG_METRO_TOGGLE();
+        run_ticks(30);
+        MMetroClass_MSG_METRO_TOGGLE();
+        CHECK(bufCreateCount - created == 1, "Bitmap bei Farbwechsel neu angelegt");
+        CHECK(bufLastFormat == BMF_4BIT, "16-Farben-Format %d", bufLastFormat);
+        /* Schliessen gibt frei, danach geht Neuanlage wieder */
+        MMetroClass_MSG_VIS_CLOSE();
+        CHECK(sBufBlock == 0 && sBufGs == 0, "Puffer nach Schliessen frei");
+        MMetroClass_MSG_VIS_CLOSE();          /* doppelt schliessen: kein Fehler */
+        sRgb = 1;
+        MMetroClass_MSG_METRO_TOGGLE();
+        run_ticks(30);
+        MMetroClass_MSG_METRO_TOGGLE();
+        CHECK(sBufBlock != 0, "Puffer nach Schliessen neu angelegt");
+        MMetroClass_MSG_VIS_CLOSE();
+    }
+
     /* --- Bilder --- */
     system("mkdir -p out");
     DefaultAccents();

@@ -13,6 +13,7 @@ typedef int Boolean;
 #define FALSE 0
 typedef const char *optr;
 typedef word MemHandle; typedef word GStateHandle; typedef word TimerHandle;
+typedef word VMBlockHandle; typedef word VMFileHandle;
 typedef dword WWFixedAsDWord;
 #define NullHandle 0
 #define MakeWWFixed(x) ((WWFixedAsDWord) ((x) * 65536L))
@@ -126,3 +127,39 @@ typedef struct { byte DS_displayType; } DisplayScheme;
 #define SS_RCTRL 0x10
 #define PCT_REPLACE 1
 static inline void GrSetClipRect(GStateHandle g, int f, sword l, sword t, sword r, sword b) { fprintf(LOG, "CLIP %d %d %d %d\n", l, t, r, b); }
+
+/* Pendel-Doppelpuffer (HugeBitmap): Zaehler fuer die Pruefungen
+ * in main.c - Anlage nur einmal, Ausgabe je Pendelschritt,
+ * Freigabe beim Schliessen. Die Zeichenbefehle in die Bitmap
+ * stehen wie sonst im Protokoll (Koordinaten feldbezogen,
+ * weil GrApplyTranslation hier nichts tut); render.py
+ * ignoriert die neuen Zeilen BMCREATE/BLIT/BMDESTROY.
+ * Die zurueckgegebenen Handles sind Attrappen (VM-Datei 9,
+ * Bitmap-Block 3, Bitmap-Kontext 2): Wichtig ist nur, dass
+ * sie nicht NullHandle sind, damit EnsurePendulumBuffer()
+ * Erfolg sieht, und dass main.c sie nach dem Schliessen
+ * wieder als 0 vorfindet. bufLastFormat haelt das Format der
+ * letzten Anlage fest (Farbwechsel-Pruefung), bufDestroyCount
+ * zaehlt die Freigaben mit. Die Konstantenwerte sind die
+ * echten aus graphics.h, damit die Format-Pruefung in main.c
+ * dieselben Zahlen sieht wie das Programm unter GEOS. */
+#define BMF_4BIT 1
+#define BMF_24BIT 3
+#define BMT_COMPLEX 0x08
+#define BMD_KILL_DATA 0
+static int bufCreateCount, bufBlitCount, bufDestroyCount, bufLastFormat;
+static inline VMFileHandle ClipboardGetClipboardFile(void) { return 9; }
+static inline VMBlockHandle GrCreateBitmap(int fmt, word w, word h, VMFileHandle f, optr od, GStateHandle *bmgs) {
+    bufCreateCount++; bufLastFormat = fmt;
+    fprintf(LOG, "BMCREATE %d %d %d\n", fmt, w, h);
+    *bmgs = 2;
+    return 3;
+}
+static inline void GrDrawHugeBitmap(GStateHandle g, sword x, sword y, VMFileHandle f, VMBlockHandle b) {
+    bufBlitCount++;
+    fprintf(LOG, "BLIT %d %d\n", x, y);
+}
+static inline void GrDestroyBitmap(GStateHandle g, int flags) {
+    bufDestroyCount++;
+    fprintf(LOG, "BMDESTROY %d\n", flags);
+}
