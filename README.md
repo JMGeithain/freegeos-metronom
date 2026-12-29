@@ -1,4 +1,10 @@
-# Metronom 1.1 für FreeGEOS
+# Metronom 1.1.4 für FreeGEOS
+
+**Version 1.1.4 (29. Dezember 2026):** Blauer Fortschrittsbalken der digitalen Ansicht flackerfrei auch bildschirmfüllend: Er wird nicht mehr bei jeder Breitenänderung erst dunkel gelöscht und dann blau übermalt, sondern wächst nur als neuer blauer Streifen; nur beim Taktwechsel wird der alte Füllstand einmal dunkel übermalt. Das ist zugleich weniger Zeichenarbeit je Tick, Takt und Glocke bleiben wie in 1.1.3.
+
+**Version 1.1.3 (29. Dezember 2026):** Info-Logo mit `GSEndString()` (keine Schraffur mehr beim wiederholten Info-Öffnen unter ISUI) und Fenster frei skalierbar/maximierbar (bildschirmfüllend, Metronomfeld wächst stufenlos mit). **1.1.3:** Glocke auf der Eins wieder zuverlässig, gleichmäßiger Takt auch bildschirmfüllend (Timer wird vor dem Zeichnen neu bestellt, Pendel nur jeden zweiten Tick gemalt, fällige Schläge werden vollständig nachgeführt).
+
+**Version 1.1.1 (28. Dezember 2026):** Im Info-Fenster steht jetzt zusätzlich „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“. Sonst unverändert gegenüber 1.1.
 
 Metronom für FreeGEOS (PC/GEOS 2.x und neuer) mit echten Klack-Geräuschen
 und einer Glocke auf der Eins – umschaltbar zwischen einem **analogen
@@ -21,6 +27,11 @@ bestätigt.
 `fertig/metronom.geo` (oder die Fehlerprüf-Version `metronomec.geo`) in den
 Ordner `WORLD` der FreeGEOS-Installation kopieren und im GeoManager
 **Metronom** öffnen.
+
+Dazu die echte Hilfe `fertig/METRONOM.000` (Langname „Metronom Hilfe“,
+18.168 Byte) in den Ordner `USERDATA\HELP` kopieren. Dann öffnen F1 und
+das „?“ in der Titelleiste die Hilfe mit den Seiten TOC, Analog und
+Digital; die Themennamen im TOC sind anklickbar.
 
 ## Bedienung
 
@@ -79,8 +90,9 @@ da (GEOS.INI, Abschnitt `[Metronom]`).
   fehl, wird wie früher direkt gezeichnet.
 - Bei 16 Farben (z. B. VGA) wird gleich „16 Farben“ gewählt.
 - „Info über Metronom“ im Menü Datei mit Möllerjaner-Logo, wie beim
-  Rechner. Die Hilfe ist eine eigene FreeGEOS-Hilfe „Metronom Hilfe“,
-  Vorschlag in `hilfe/HILFE-VORSCHLAG.TXT`.
+  Rechner. Die Hilfe ist eine echte, compilierte FreeGEOS-Hilfe
+  „Metronom Hilfe“ (`fertig/METRONOM.000` nach `USERDATA\HELP`),
+  erzeugt aus `hilfe/HILFE-VORSCHLAG.TXT` (Quelle, bleibt im Repo).
 - Quelltext nur einmal, im GEOS-Zeichensatz in ASCII-Schreibweise
   (`\x8a` in C-Strings, ae/oe/ue in Kommentaren). Alle sichtbaren Texte
   liegen in `StringsUI` und lassen sich im ResEdit übersetzen.
@@ -93,6 +105,14 @@ da (GEOS.INI, Abschnitt `[Metronom]`).
 Im echten FreeGEOS (CI-latest, Dez. 2026) in DOSBox mit Sound Blaster 16
 und VGA 640 × 480: beide Ansichten, Klicks im Abstand von 0,6 s und
 Glocke alle 2,4 s bei 100 BPM im 4/4-Takt (Tonaufnahme ausgewertet).
+
+Die echte Hilfe `METRONOM.000` wurde am 25. Dezember 2026 in FreeGEOS
+unter Basebox (800 × 600) geprüft: Programm nach `WORLD`, Hilfe nach
+`USERDATA\HELP`, F1 öffnet den TOC mit korrekten Umlauten, der Link
+„Analog“ öffnet die Themenseite (`bilder/hilfe-toc.png`,
+`bilder/hilfe-analog.png`, farbkorrigiert). Die Digital-Seite ist in
+der Datei enthalten, wurde aber nicht eigens angeklickt. Programmdatei
+und Version (1.1) sind unverändert; nur die Hilfe kam dazu.
 
 Die Doppelpufferung des Pendels (HugeBitmap, siehe Technik) wurde am
 15.12.2026 in FreeGEOS unter Basebox geprüft, mit beiden Versionen

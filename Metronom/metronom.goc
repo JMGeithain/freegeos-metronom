@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Metronom 1.1 fuer FreeGEOS
+ *  PROJEKT:   Metronom 1.1.4 fuer FreeGEOS
  *  DATEI:     metronom.goc
  *
  *  Metronom mit Klack-Geraeuschen und Glocke. Zwei Ansichten:
@@ -318,15 +318,14 @@
 @start Interface;
 
 /* Hauptfenster: Menues, Metronomfeld, Bedienleiste und der
- * (zunaechst geschlossene) Info-Dialog. Feste Groesse, nicht
- * maximierbar, weil die Zeichnung auf 440 x 320 ausgelegt ist.
+ * (zunaechst geschlossene) Info-Dialog. Seit 1.1.2 frei
+ * veraenderbar und maximierbar/bildschirmfuellend: Die Ansicht
+ * skaliert das 440 x 320-Raster stufenlos mit (GVA_SCALE_TO_FIT).
  * Der Hilfe-Kontext TOC ist die Startseite der Hilfe (F1). */
 @object GenPrimaryClass MPrimary = {
     GI_comp = @MFileMenu, @MViewMenu, @MSoundMenu, @MView, @MToolbar,
               @MAboutDialog;
     HINT_SIZE_WINDOW_AS_DESIRED;
-    HINT_DISPLAY_NOT_RESIZABLE;
-    ATTR_GEN_DISPLAY_NOT_MAXIMIZABLE;
     HINT_CENTER_WINDOW;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
     ATTR_GEN_HELP_CONTEXT = "TOC";
@@ -357,7 +356,7 @@
 @object GenInteractionClass MAboutDialog = {
     GI_visMoniker = "Info \237ber Metronom";
     GI_comp = @MAboutLine1, @MAboutLine2, @MAboutLogoGlyph,
-              @MAboutLine4, @MAboutLine5, @MAboutOK;
+              @MAboutLine4, @MAboutLine5, @MAboutLine6, @MAboutOK;
     GII_visibility = GIV_DIALOG;
     GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
@@ -365,10 +364,16 @@
 /* Die festen Zeilen des Info-Dialogs als reine Text-/Bild-
  * Elemente (Glyphs) ohne eigene Bedienung. */
 @object GenGlyphClass MAboutLine1 = { GI_visMoniker = "Metronom"; }
-@object GenGlyphClass MAboutLine2 = { GI_visMoniker = "Version 1.1"; }
+@object GenGlyphClass MAboutLine2 = { GI_visMoniker = "Version 1.1.4"; }
 @object GenGlyphClass MAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
 @object GenGlyphClass MAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass MAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
+    /* KI-Zeile (Version 1.1.1, 28. Dezember 2026): Johannes will in
+       jedem Info-Fenster stehen haben, dass das Programm mit
+       Hilfe von KI programmiert wurde. Die Zeile steht als
+       eigene Glyphe vor dem OK-Knopf; das Fenster waechst um
+       eine Zeile, Logo und uebrige Zeilen bleiben unveraendert. */
+    @object GenGlyphClass MAboutLine6 = { GI_visMoniker = "Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)"; }
 /* OK schliesst den Dialog (GA_SIGNAL_INTERACTION_COMPLETE) und
  * ist die Standardaktion (Enter). */
 @object GenTriggerClass MAboutOK = {
@@ -491,22 +496,25 @@
     GII_identifier = OUT_SYNTH;
 }
 
-/* ---------- Metronomfeld: feste Groesse 440 x 320 ---------- */
+/* ---------- Metronomfeld: frei skalierbar (440 x 320-Raster) ---------- */
 
-/* Fensterbereich fuer das Metronomfeld. Die Ansicht ist genau
- * so gross wie ihr Inhalt (keine Rollbalken), kann den
- * Tastaturfokus bekommen und ist anfangs Fokus und Ziel der
- * Tastatur (HINT_DEFAULT_FOCUS/TARGET), damit Leertaste und
- * Pfeile ohne vorherigen Klick wirken. */
+/* Fensterbereich fuer das Metronomfeld. Seit 1.1.2 fuellt sie
+ * das Fenster (EXPAND in beide Richtungen) und skaliert den
+ * 440 x 320-Inhalt stufenlos und seitenverhaeltnistreu hinein
+ * (GVA_SCALE_TO_FIT, GVI_docBounds); Mauskoordinaten kommen
+ * dabei in Dokumentkoordinaten, die Zeichnung bleibt unveraendert.
+ * Start in Normalgroesse, Mindestgroesse fuer die Bedienleiste.
+ * Tastaturfokus wie bisher (HINT_DEFAULT_FOCUS/TARGET), damit
+ * Leertaste und Pfeile ohne vorherigen Klick wirken. */
 @object GenViewClass MView = {
     GVI_content = @MContent;
-    GVI_attrs = @default | GVA_FOCUSABLE;
-    GVI_horizAttrs = @default | GVDA_NO_LARGER_THAN_CONTENT
-                              | GVDA_NO_SMALLER_THAN_CONTENT;
-    GVI_vertAttrs  = @default | GVDA_NO_LARGER_THAN_CONTENT
-                              | GVDA_NO_SMALLER_THAN_CONTENT;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SCALE_TO_FIT;
+    GVI_docBounds = { 0, 0, CANVAS_W, CANVAS_H };
     GVI_color = { C_LIGHT_GRAY, 0, 0, 0 };
-    HINT_FIXED_SIZE = { SST_PIXELS | CANVAS_W, SST_PIXELS | CANVAS_H, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_INITIAL_SIZE = { SST_PIXELS | CANVAS_W, SST_PIXELS | CANVAS_H, 0 };
+    HINT_MINIMUM_SIZE = { SST_PIXELS | 440, SST_PIXELS | 320, 0 };
     HINT_DEFAULT_FOCUS;
     HINT_DEFAULT_TARGET;
 }
@@ -685,6 +693,7 @@ static sword   sAngle = AMP_HD; /* Pendel in halben Grad */
 static sword   sDrawnAngle = 0x7fff;
 static sword   sLamp;           /* Ticks, die die Taktlampe noch leuchtet */
 static word    sDrawnBar = 0xffff, sDrawnSec = 0xffff;
+static byte    sPaintSkip;      /* Pendel nur jeden 2. Tick malen */
 static dword   tapT[5];
 static word    tapCnt;
 
@@ -712,6 +721,7 @@ static VMBlockHandle sBufBlock;
 static GStateHandle  sBufGs;
 static byte          sBufRgb;
 static void FreePendulumBuffer(void);
+static word EffectiveLevel(byte beat);
 
 /* Klang-Hardware, nur vom Prozess-Thread benutzt: hStream ist
  * der Sample-Kanal der Soundkarte (NullHandle ohne passende
@@ -1419,8 +1429,8 @@ PaintLamp(void)
 {
     byte c = CL_LAMPOFF;
 
-    if (sRun && sLamp > 0 && accent[sBeat] != LV_MUTE) {
-        c = (accent[sBeat] == LV_BELL && sBell) ? CL_LAMP3 : CL_LAMPN;
+    if (sRun && sLamp > 0 && EffectiveLevel(sBeat) != LV_MUTE) {
+        c = (EffectiveLevel(sBeat) == LV_BELL) ? CL_LAMP3 : CL_LAMPN;
     }
     GArea(c);
     GrFillEllipse(curGs, LAMP_X - LAMP_R, LAMP_Y - LAMP_R, LAMP_X + LAMP_R, LAMP_Y + LAMP_R);
@@ -1905,17 +1915,80 @@ BarWidth(void)
 /* Fortschrittsbalken im Takt zeichnen und die gezeichnete
  * Breite in sDrawnBar merken. Unter 7 Punkten wird der
  * Fuellstand weggelassen, weil das abgerundete Rechteck
- * sonst falsch aussaehe. */
+ * sonst falsch aussaehe.
+ *
+ * Flackerfrei (1.1.4): Frueher wurde bei jeder Breiten-
+ * aenderung erst der ganze Balken dunkel gefuellt und dann
+ * blau darueber gemalt - bildschirmfuellend sah man dieses
+ * Loeschen als Flackern des blauen Balkens. Jetzt wird nur
+ * das geaenderte Stueck gemalt und nie geloescht, was
+ * stehen bleibt: Waechst der Balken im Takt, kommt nur der
+ * neue blaue Streifen dazu (als abgerundetes Stueck, das
+ * 8 Punkte in den alten Fuellstand hineinreicht, damit die
+ * alte runde rechte Kante mit uebermalt wird). Nur beim
+ * Taktwechsel (Balken springt auf Anfang) wird der alte
+ * Fuellstand einmal dunkel uebermalt. sDrawnBar = 0xffff
+ * heisst "noch nichts gezeichnet" (PaintDigital setzt das,
+ * nachdem es den Rahmen neu gemalt hat) und malt einmal
+ * den ganzen Balken. So ist die Zeichenarbeit je Tick auch
+ * viel kleiner, Takt und Glocke werden nicht gebremst. */
 static void
 PaintBar(void)
 {
     word fw = BarWidth();
+    word neu = (fw > 6) ? fw : 0;      /* sichtbarer Fuellstand */
+    word alt;
 
-    GArea(CL_BARBG);
-    GrFillRoundRect(curGs, GRID_X, BAR_Y, GRID_X + GRID_W, BAR_Y + BAR_H, 4);
-    if (fw > 6) {
+    if (sDrawnBar == 0xffff) {
+        /* Erstbild: Grund und Fuellstand einmal komplett. */
+        GArea(CL_BARBG);
+        GrFillRoundRect(curGs, GRID_X, BAR_Y,
+                        GRID_X + GRID_W, BAR_Y + BAR_H, 4);
+        if (neu) {
+            GArea(CL_BARFG);
+            GrFillRoundRect(curGs, GRID_X, BAR_Y,
+                            GRID_X + (sword) neu, BAR_Y + BAR_H, 4);
+        }
+        sDrawnBar = fw;
+        return;
+    }
+    alt = (sDrawnBar > 6) ? sDrawnBar : 0;
+    if (neu > alt) {
+        /* Wachsen: nur den neuen Streifen blau dazu malen,
+         * nichts loeschen. Das Stueck beginnt 8 Punkte vor
+         * der alten Kante (mindestens am Balkenanfang), damit
+         * deren runde Ecken verschwinden; seine eigene runde
+         * rechte Kante ist die neue Balkenspitze. */
+        sword von = GRID_X + (sword) alt - 8;
+        if (von < GRID_X) von = GRID_X;
         GArea(CL_BARFG);
-        GrFillRoundRect(curGs, GRID_X, BAR_Y, GRID_X + (sword) fw, BAR_Y + BAR_H, 4);
+        GrFillRoundRect(curGs, von, BAR_Y,
+                        GRID_X + (sword) neu, BAR_Y + BAR_H, 4);
+    } else if (neu < alt) {
+        /* Taktwechsel/Stopp: alten Fuellstand dunkel
+         * uebermalen, aber nur bis zu seiner alten Kante -
+         * rechts davon steht der dunkle Grund schon. Die
+         * 4 Punkte vor der neuen Kante kommen mit, damit
+         * auch die Ecken der alten Spitze dunkel werden;
+         * danach den kleinen neuen Fuellstand wieder blau
+         * darueber setzen. */
+        GArea(CL_BARBG);
+        if (neu) {
+            GrFillRect(curGs, GRID_X + (sword) neu - 4, BAR_Y,
+                       GRID_X + (sword) alt, BAR_Y + BAR_H);
+            GArea(CL_BARFG);
+            GrFillRoundRect(curGs, GRID_X, BAR_Y,
+                            GRID_X + (sword) neu, BAR_Y + BAR_H, 4);
+        } else {
+            /* Ganz leer: linke runde Ecken des Grunds
+             * erhalten, rechte Ecken des alten Fuellstands
+             * mit einem schmalen Streifen fuellen (dort geht
+             * der dunkle Grund ohnehin weiter). */
+            GrFillRoundRect(curGs, GRID_X, BAR_Y,
+                            GRID_X + (sword) alt, BAR_Y + BAR_H, 4);
+            GrFillRect(curGs, GRID_X + (sword) alt - 4, BAR_Y,
+                       GRID_X + (sword) alt, BAR_Y + BAR_H);
+        }
     }
     sDrawnBar = fw;
 }
@@ -1973,6 +2046,7 @@ PaintDigital(void)
     GArea(CL_LCD);
     GrFillRoundRect(curGs, 8, 120, CANVAS_W - 8, 284, 8);
     for (i = 0; i < sNum; i++) PaintColumn(i);
+    sDrawnBar = 0xffff;                 /* Rahmen ist neu: Balken ganz malen */
     PaintBar();
     Font(12, TRUE);
     GText(CL_TITLE);
@@ -2039,10 +2113,22 @@ RedrawFull(void)
  * wartet also nicht auf die Soundkarte. rate (Tempo mal
  * Unterteilung) braucht PlayLevel() fuer die Klanglaenge. */
 /* Klang fuer die aktuelle Unterteilung beim Prozess bestellen */
+/* Wirksame Stufe eines Schlags: Ist "Glocke auf der Eins"
+ * eingeschaltet, klingt die Eins immer als Glocke, auch wenn
+ * eine gespeicherte oder in der Digitalansicht verstellte
+ * Betonung dort etwas anderes sagt - nur stumm bleibt stumm.
+ * So kann die Glocke nicht unbemerkt verschwinden. */
+static word
+EffectiveLevel(byte beat)
+{
+    if (beat == 0 && sBell && accent[0] != LV_MUTE) return LV_BELL;
+    return accent[beat];
+}
+
 static void
 FireClick(void)
 {
-    word level = (sSubIdx == 0) ? accent[sBeat] : LV_SUB;
+    word level = (sSubIdx == 0) ? EffectiveLevel(sBeat) : LV_SUB;
     if (level != LV_MUTE) {
         @send process::MSG_MP_PLAY(level, sTempo * sSub);
     }
@@ -2309,6 +2395,15 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
 
     sTimerPending = FALSE;
     if (!sRun) return;
+    /* Naechsten Tick sofort bestellen, BEVOR gezeichnet wird:
+     * So haengt der Takt nicht an der Zeichenzeit. Maximiert
+     * kostet ein Pendelschritt (Puffer plus skalierte Ausgabe)
+     * auf langsamer Hardware mehr als einen Tick; wurde der
+     * Timer erst nach dem Zeichnen bestellt, war jede Periode
+     * Zeichenzeit plus ein Tick und der Takt wirkte
+     * unregelmaessig. Es ist immer nur ein Timer unterwegs,
+     * Nachrichten stauen sich also nicht. */
+    ArmTimer();
 
     /* Vergangene Ticks seit dem letzten Mal. Mehr als 30
      * (eine halbe Sekunde, z. B. nach einer Pause oder
@@ -2326,20 +2421,36 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
      * verworfen statt mehrere Klicks auf einmal zu spielen.
      * Am Schlagende geht es zum naechsten Schlag bzw. Takt,
      * die Lampe geht an, und der Klick wird bestellt. */
-    if (sAcc >= 3600) {
-        sAcc -= 3600;
-        if (sAcc >= 3600) sAcc %= 3600;
-        if (++sSubIdx >= sSub) {
-            sSubIdx = 0;
-            sBeatTotal++;
-            if (++sBeat >= sNum) {
-                sBeat = 0;
-                sBars++;
+    /* Alle faelligen Unterteilungen nachfuehren, nicht nur
+     * eine: War die Oberflaeche laenger beschaeftigt (grosses
+     * Fenster), darf kein Schlag und vor allem keine Eins
+     * mit Glocke uebersprungen werden. Gespielt wird nur ein
+     * Klick, der der letzten faelligen Unterteilung - oder
+     * die Glocke, wenn eine faellige Eins dabei war, damit
+     * sie nicht im Stapel untergeht. */
+    {
+        Boolean due = FALSE, bellDue = FALSE;
+        while (sAcc >= 3600) {
+            sAcc -= 3600;
+            due = TRUE;
+            if (++sSubIdx >= sSub) {
+                sSubIdx = 0;
+                sBeatTotal++;
+                if (++sBeat >= sNum) {
+                    sBeat = 0;
+                    sBars++;
+                }
+                beatChanged = TRUE;
+                sLamp = LAMP_TICKS;
+                if (sBeat == 0 && EffectiveLevel(0) == LV_BELL)
+                    bellDue = TRUE;
             }
-            beatChanged = TRUE;
-            sLamp = LAMP_TICKS;
         }
-        FireClick();
+        if (bellDue && !(sSubIdx == 0 && sBeat == 0)) {
+            @send process::MSG_MP_PLAY(LV_BELL, sTempo * sSub);
+        } else if (due) {
+            FireClick();
+        }
     }
     /* Leuchtzeit der Lampe herunterzaehlen, ausser sie wurde
      * in diesem Tick gerade erst eingeschaltet. */
@@ -2371,7 +2482,15 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
      * Balken bzw. Laufzeit nur bei sichtbarer Aenderung. */
     if (BeginDirect()) {
         if (sView == VIEW_ANALOG) {
-            if (sAngle != sDrawnAngle) MovePendulum();
+            /* Pendel nur jeden zweiten Tick malen (30 Bilder
+             * je Sekunde reichen voellig) und bei grossem
+             * Rueckstand (dt > 3) einen Schritt auslassen,
+             * ausser beim Schlagwechsel: Die Zeichenarbeit
+             * maximiert darf den Takt nicht bremsen. */
+            sPaintSkip ^= 1;
+            if (sAngle != sDrawnAngle &&
+                (beatChanged || (!sPaintSkip && dt <= 3)))
+                MovePendulum();
             if (beatChanged) {
                 PaintBeatBox();
                 PaintLamp();
@@ -2391,7 +2510,6 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
         }
         EndDirect();
     }
-    ArmTimer();
 }
 
 /* Taste vom Inhalt: Leertaste/Enter Start/Stopp, + und -
