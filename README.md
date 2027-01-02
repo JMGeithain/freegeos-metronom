@@ -1,5 +1,8 @@
 # Metronom 1.1.5 für FreeGEOS
 
+**Hilfe neu gesetzt (2. Januar 2027):** Inhaltsverzeichnis mit eingerückten blauen Pfeilen, Schrift und Abstände wie in den Originalhilfen. Die Taste F1 und das Fragezeichen öffnen sie wie bisher. Am Programm ändert sich nichts, es genügt, `fertig/METRONOM.000` nach `USERDATA\HELP` zu kopieren. Der Text steht in `hilfe/metronom.txt`, gebaut wird mit
+`python3 tools/hilfe.py hilfe/metronom.txt "Metronom Hilfe" fertig/METRONOM.000`.
+
 **Version 1.1.5 (2. Januar 2027):** F1 öffnet jetzt wirklich die Hilfeseite zur sichtbaren Ansicht (Analog oder Digital), nicht mehr nur das Inhaltsverzeichnis. Dafür trägt das Programm das Thema kurz vorher an der Ansicht ein (`ATTR_GEN_HELP_CONTEXT`) und benutzt denselben Weg wie das Fragezeichen, statt `HelpSendHelpNotification()` zu rufen.
 
 **Version 1.1.4 (29. Dezember 2026):** Blauer Fortschrittsbalken der digitalen Ansicht flackerfrei auch bildschirmfüllend: Er wird nicht mehr bei jeder Breitenänderung erst dunkel gelöscht und dann blau übermalt, sondern wächst nur als neuer blauer Streifen; nur beim Taktwechsel wird der alte Füllstand einmal dunkel übermalt. Das ist zugleich weniger Zeichenarbeit je Tick, Takt und Glocke bleiben wie in 1.1.3.
@@ -30,8 +33,7 @@ bestätigt.
 Ordner `WORLD` der FreeGEOS-Installation kopieren und im GeoManager
 **Metronom** öffnen.
 
-Dazu die echte Hilfe `fertig/METRONOM.000` (Langname „Metronom Hilfe“,
-18.168 Byte) in den Ordner `USERDATA\HELP` kopieren. Dann öffnen F1 und
+Dazu die echte Hilfe `fertig/METRONOM.000` (Langname „Metronom Hilfe“) in den Ordner `USERDATA\HELP` kopieren. Dann öffnen F1 und
 das „?“ in der Titelleiste die Hilfe mit den Seiten TOC, Analog und
 Digital; die Themennamen im TOC sind anklickbar.
 
@@ -94,7 +96,7 @@ da (GEOS.INI, Abschnitt `[Metronom]`).
 - „Info über Metronom“ im Menü Datei mit Möllerjaner-Logo, wie beim
   Rechner. Die Hilfe ist eine echte, compilierte FreeGEOS-Hilfe
   „Metronom Hilfe“ (`fertig/METRONOM.000` nach `USERDATA\HELP`),
-  erzeugt aus `hilfe/HILFE-VORSCHLAG.TXT` (Quelle, bleibt im Repo).
+  erzeugt aus `hilfe/metronom.txt` (Quelle, bleibt im Repo).
 - Quelltext nur einmal, im GEOS-Zeichensatz in ASCII-Schreibweise
   (`\x8a` in C-Strings, ae/oe/ue in Kommentaren). Alle sichtbaren Texte
   liegen in `StringsUI` und lassen sich im ResEdit übersetzen.

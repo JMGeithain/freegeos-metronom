@@ -9,7 +9,7 @@ INSTALLATION
   metronom.geo (oder metronomec.geo, die FehlerprÅf-Version) in den Ordner
   WORLD der FreeGEOS-Installation kopieren, FreeGEOS starten und im
   GeoManager "Metronom" îffnen.
-  Dazu METRONOM.000 (echte Hilfe "Metronom Hilfe", 18.168 Byte) in den
+  Dazu METRONOM.000 (echte Hilfe "Metronom Hilfe") in den
   Ordner USERDATA\HELP kopieren; F1 und "?" îffnen dann die Hilfe.
 
 NEU IN 1.1.5
@@ -45,7 +45,7 @@ TASTATUR
 HILFE
   Echte, compilierte Hilfe: METRONOM.000 (Langname "Metronom Hilfe")
   nach USERDATA\HELP, Kontexte TOC, Analog, Digital, Themen im TOC
-  anklickbar. Quelle: HILFE\HILFE-VORSCHLAG.TXT. GeprÅft am
+  anklickbar. Quelle: HILFE\METRONOM.TXT. GeprÅft am
   25.12.2026 in Basebox (F1 = TOC, Link Analog, Umlaute richtig).
   Programm und Version 1.1 unverÑndert, nur die Hilfe kam dazu.
 
