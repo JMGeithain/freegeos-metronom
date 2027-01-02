@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Metronom 1.1.4 fuer FreeGEOS
+ *  PROJEKT:   Metronom 1.1.5 fuer FreeGEOS
  *  DATEI:     metronom.goc
  *
  *  Metronom mit Klack-Geraeuschen und Glocke. Zwei Ansichten:
@@ -364,9 +364,9 @@
 /* Die festen Zeilen des Info-Dialogs als reine Text-/Bild-
  * Elemente (Glyphs) ohne eigene Bedienung. */
 @object GenGlyphClass MAboutLine1 = { GI_visMoniker = "Metronom"; }
-@object GenGlyphClass MAboutLine2 = { GI_visMoniker = "Version 1.1.4"; }
+@object GenGlyphClass MAboutLine2 = { GI_visMoniker = "Version 1.1.5"; }
 @object GenGlyphClass MAboutLogoGlyph = { GI_visMoniker = list { @MAboutLogo }; }
-@object GenGlyphClass MAboutLine4 = { GI_visMoniker = "2026 \xa9 by M\x9allerjaner"; }
+@object GenGlyphClass MAboutLine4 = { GI_visMoniker = "2026-27 \xa9 by M\x9allerjaner"; }
 @object GenGlyphClass MAboutLine5 = { GI_visMoniker = "Johannes M\x9aller, Syhra"; }
     /* KI-Zeile (Version 1.1.1, 28. Dezember 2026): Johannes will in
        jedem Info-Fenster stehen haben, dass das Programm mit
@@ -2512,6 +2512,38 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
     }
 }
 
+/***********************************************************************
+ *              ShowPageHelp
+ ***********************************************************************
+ * ZWECK:       Hilfeseite zur gerade sichtbaren Ansicht oeffnen
+ * AUFGERUFEN:  Taste F1 (Tastaturauswertung und MSG_META_BRING_UP_HELP)
+ * ABLAUF:      1. Name des Themas als ATTR_GEN_HELP_CONTEXT an der Ansicht
+ *                 eintragen (ersetzt einen frueheren Eintrag)
+ *              2. Ansicht ihre Hilfe zeigen lassen. Die Hilfedatei findet
+ *                 die Oberflaeche selbst ueber ATTR_GEN_HELP_FILE.
+ * HINWEIS:     HelpSendHelpNotification() benutzen wir nicht: Von hier aus
+ *              gerufen, blieb das Hilfefenster im Test einfach zu.
+ ***********************************************************************/
+static void
+ShowPageHelp(void)
+{
+    char context[24];           /* Name des Themas, hoechstens 20 Zeichen */
+
+    strcpy(context, helpCtx[sView]);
+    /* @call wartet, bis der Name uebernommen ist; +1 fuer die Null am Ende */
+    @call MView::MSG_META_ADD_VAR_DATA(ATTR_GEN_HELP_CONTEXT,
+                                       strlen(context) + 1, context);
+    @send MView::MSG_META_BRING_UP_HELP();
+}
+
+/* F1: Die Oberflaeche faengt die Taste meist selbst ab und schickt dann diese
+ * Nachricht an den Inhalt der Ansicht. Ohne diese Methode ginge sie weiter
+ * ans Hauptfenster, und es kaeme immer nur das Inhaltsverzeichnis. */
+@method MContentClass, MSG_META_BRING_UP_HELP
+{
+    ShowPageHelp();
+}
+
 /* Taste vom Inhalt: Leertaste/Enter Start/Stopp, + und -
  * sowie Pfeile Tempo um 1, Bild auf/ab um 10, T Tippen,
  * F1 Hilfe zur aktuellen Ansicht. Steuerzeichen (oberes Byte
@@ -2560,7 +2592,7 @@ static const char * const helpCtx[2] = { "Analog", "Digital" };
             SetTempo(sTempo > 10 ? sTempo - 10 : TEMPO_MIN, TRUE);
             return;
         case VC_F1:
-            HelpSendHelpNotification(HT_NORMAL_HELP, helpCtx[sView], HELP_FILE);
+            ShowPageHelp();
             return;
         }
     }

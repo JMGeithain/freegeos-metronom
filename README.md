@@ -1,4 +1,6 @@
-# Metronom 1.1.4 für FreeGEOS
+# Metronom 1.1.5 für FreeGEOS
+
+**Version 1.1.5 (2. Januar 2027):** F1 öffnet jetzt wirklich die Hilfeseite zur sichtbaren Ansicht (Analog oder Digital), nicht mehr nur das Inhaltsverzeichnis. Dafür trägt das Programm das Thema kurz vorher an der Ansicht ein (`ATTR_GEN_HELP_CONTEXT`) und benutzt denselben Weg wie das Fragezeichen, statt `HelpSendHelpNotification()` zu rufen.
 
 **Version 1.1.4 (29. Dezember 2026):** Blauer Fortschrittsbalken der digitalen Ansicht flackerfrei auch bildschirmfüllend: Er wird nicht mehr bei jeder Breitenänderung erst dunkel gelöscht und dann blau übermalt, sondern wächst nur als neuer blauer Streifen; nur beim Taktwechsel wird der alte Füllstand einmal dunkel übermalt. Das ist zugleich weniger Zeichenarbeit je Tick, Takt und Glocke bleiben wie in 1.1.3.
 

@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   Metronom 1.1.4 fuer FreeGEOS
+#  PROJEKT:   Metronom 1.1.5 fuer FreeGEOS
 #  DATEI:     metronom.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################

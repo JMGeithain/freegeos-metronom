@@ -1,5 +1,5 @@
-METRONOM 1.1.4 FšR FREEGEOS
-=========================
+METRONOM 1.1.5 FšR FREEGEOS
+===========================
 
 Metronom mit Klack-Ger„uschen und Glocke auf der Eins. Zwei Ansichten:
 Analog (Holz-Metronom mit schwingendem Pendel) und Digital (LCD-Anzeige
@@ -11,6 +11,10 @@ INSTALLATION
   GeoManager "Metronom" ”ffnen.
   Dazu METRONOM.000 (echte Hilfe "Metronom Hilfe", 18.168 Byte) in den
   Ordner USERDATA\HELP kopieren; F1 und "?" ”ffnen dann die Hilfe.
+
+NEU IN 1.1.5
+  F1 ”ffnet jetzt wirklich die Hilfeseite zur sichtbaren
+  Ansicht, nicht mehr nur das Inhaltsverzeichnis.
 
 BEDIENLEISTE
   Tempo          30 bis 250 Schl„ge je Minute
@@ -50,4 +54,4 @@ KENNUNG
   Einstellungen in GEOS.INI, Abschnitt [Metronom]
 
 Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)
-2026 (c) Johannes M”ller, Syhra - Apache-Lizenz 2.0
+2026-27 (c) Johannes M”ller, Syhra - Apache-Lizenz 2.0
